@@ -19542,6 +19542,20 @@ const THERAPY_REQUIRED_PATTERNS = Object.freeze({
     const oldStatus=document.getElementById('patientSyncStatus');if(oldStatus)new MutationObserver(refreshStatus).observe(oldStatus,{childList:true,subtree:true,characterData:true});refreshStatus();
     const section=document.createElement('p');section.className='options-caption';section.textContent='POSTAVKE';menu.append(section);
     const saved=document.createElement('button');saved.type='button';saved.className='secondary';saved.textContent='Spremljene terapije';saved.addEventListener('click',()=>{menuDetails.open=false;document.getElementById('sharedTherapyGear').click();});menu.append(saved);
+    const feedback = document.createElement('button');
+    feedback.type = 'button';
+    feedback.className = 'secondary';
+    feedback.textContent = 'Prijavi grešku';
+    feedback.addEventListener('click', () => {
+      menuDetails.open = false;
+      const url = 'https://script.google.com/macros/s/AKfycbyP0SBTSALSNtly_DTa0845J1N4euT1QZZuwSK5yEqle5GX9dbo91DaSU1zeU6oXvgs/exec';
+      if (!url.startsWith('https://script.google.com/macros/s/')) {
+        alert('Obrazac još nije povezan s aplikacijom.');
+        return;
+      }
+      window.open(url, '_blank', 'noopener,noreferrer');
+    });
+    menu.append(feedback);
     const launch=document.createElement('button');launch.id='openLocalPrintAdmin';launch.type='button';launch.className='secondary';launch.textContent='Administratorski način';menu.append(launch);
     if(period)menu.append(period);
     const extra=document.createElement('details');extra.className='options-extra';extra.innerHTML='<summary>Dodatni alati</summary>';menu.append(extra);
