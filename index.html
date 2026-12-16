@@ -9951,8 +9951,8 @@ Primjer 3..."></textarea>
   // ============================================================
   // VERZIJA APLIKACIJE — jedini izvor istine
   // ============================================================
-  const APP_VERSION = '0.10.27';
-  const APP_BUILD_SHA = '5863ec1363ca';
+  const APP_VERSION = '0.10.28';
+  const APP_BUILD_SHA = 'dec140eed285';
   const PARSER_VERSION = 'temperaturna-lista-parser-v2';
   const PARSER_PROVENANCE_SCHEMA = 'temperaturna-lista-parser-provenance-v1';
   window.__TEMPERATURNA_LISTA_BUILD_SHA__ = APP_BUILD_SHA;
@@ -23023,18 +23023,53 @@ function normalizeOhbpFusedSectionLabels(value) {
       'PCT', 'Lkc', 'Erc', 'Hb', 'SE', 'Na', 'Cl', 'CK', 'AP', 'PV', 'pH', 'L', 'E', 'K'
     ];
 
-    const labelPattern = labels
-      .slice()
+    // Kratice vrijede samo unutar označenog urina. U sedimentu L i E
+    // označuju stanice, dok E na testnoj traci odgovara oznaci Erc.
+    const urineAliases = new Map([
+      ['le', 'Leukocitna esteraza'], ['prot', 'Proteini'], ['glu', 'Glukoza'],
+      ['nit', 'Nitriti'], ['ket', 'Ketoni'], ['bakt', 'Bakterije'], ['gljiv', 'Gljivice']
+    ]);
+    const hasUrineHeader = /(?:^|[\s,;])(?:urin|sediment\s+urina)(?=[\s:=,;]|$)/i.test(text);
+    const labelPattern = (hasUrineHeader ? [...labels, ...urineAliases.keys(), 'Sediment', 'Sed'] : labels)
       .sort((a, b) => b.length - a.length)
       .map(labLabelToPattern)
       .join('|');
 
-    const labelRegex = new RegExp(`(^|[\\s,;])(${labelPattern})(?=\\s|[:=,;]|$)\\s*(?::|=)?\\s*`, 'gi');
+    // Ostavimo razmak iza oznake za idući parametar (npr. "urin: LE").
+    const labelRegex = hasUrineHeader
+      ? new RegExp(`(^|[\\s,;:])(${labelPattern})(?=\\s|[:=,;]|$)`, 'gi')
+      : new RegExp(`(^|[\\s,;])(${labelPattern})(?=\\s|[:=,;]|$)\\s*(?::|=)?\\s*`, 'gi');
     const matches = [];
+    let section = '';
     let match;
     while ((match = labelRegex.exec(text)) !== null) {
-      const rawLabel = match[2];
-      const valueStart = labelRegex.lastIndex;
+      let rawLabel = match[2];
+      const key = rawLabel.toLowerCase();
+      const valueStart = hasUrineHeader
+        ? labelRegex.lastIndex + text.slice(labelRegex.lastIndex).match(/^\s*[:=]?\s*/)[0].length
+        : labelRegex.lastIndex;
+      if (key === 'urin') {
+        section = 'urine';
+      } else if (/^sediment\s+urina$/.test(key) || (section && /^(sediment|sed)$/.test(key))) {
+        section = 'sediment';
+        rawLabel = 'Sediment urina';
+      } else if (key === 'sediment' || key === 'sed') {
+        continue;
+      } else if (urineAliases.has(key)) {
+        if (!section) continue;
+        rawLabel = urineAliases.get(key);
+      } else if (section && (key === 'l' || key === 'e')) {
+        const value = text.slice(valueStart);
+        // Ne preuzimaj početak nove krvne slike niti L iz mjerne jedinice.
+        if (/^[\d.,]+\s*[,;]?\s*(?:Hb|Trc|CRP|Hct)\b/i.test(value)) {
+          section = '';
+        } else if (/^(?:[<>≤≥+\d]|trag|neg|poz|masa|dosta|nešto|nesto|malo)/i.test(value)) {
+          if (section === 'sediment') rawLabel = key === 'l' ? 'Leukociti' : 'Eritrociti';
+          else if (key === 'e') rawLabel = 'Erc';
+        }
+      } else if (section && isBloodRestartItem(rawLabel)) {
+        section = '';
+      }
 
       // Kratice L, E i K su rizične jer se sastoje od jednog slova.
       // Prihvaćamo ih samo ako nakon oznake odmah slijedi brojčana laboratorijska vrijednost
