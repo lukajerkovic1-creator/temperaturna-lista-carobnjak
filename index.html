@@ -9951,8 +9951,8 @@ Primjer 3..."></textarea>
   // ============================================================
   // VERZIJA APLIKACIJE — jedini izvor istine
   // ============================================================
-  const APP_VERSION = '0.10.26';
-  const APP_BUILD_SHA = 'c24d1cc23303';
+  const APP_VERSION = '0.10.27';
+  const APP_BUILD_SHA = '5863ec1363ca';
   const PARSER_VERSION = 'temperaturna-lista-parser-v2';
   const PARSER_PROVENANCE_SCHEMA = 'temperaturna-lista-parser-provenance-v1';
   window.__TEMPERATURNA_LISTA_BUILD_SHA__ = APP_BUILD_SHA;
@@ -24476,7 +24476,7 @@ function normalizeOhbpFusedSectionLabels(value) {
     const hemocultureField = resolveMicrobiologyHemocultureField(ctx, layoutKey, layout, model, dynamicLabYOffset);
     if (hemocultureField) drawTextBox(ctx, 'HKx2', hemocultureField, { noWrap: true, fontWeight: MICROBIOLOGY_FONT_WEIGHT, blockKey:'microbiology' });
     resolveMicrobiologyUrineFields(ctx, layout, model, dynamicLabYOffset)
-      .forEach((item) => drawTextBox(ctx, item.text, item.field, { noWrap: true, fontWeight: MICROBIOLOGY_FONT_WEIGHT, blockKey:'microbiology' }));
+      .forEach((item) => drawTextBox(ctx, item.text, item.field, { afterUrine:true, noWrap: true, fontWeight: MICROBIOLOGY_FONT_WEIGHT, blockKey:'microbiology' }));
   }
 
   function resolveRadiologyField(ctx, layout, model, dayIndex, dynamicLabYOffset = 0) {
@@ -32615,7 +32615,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     function solve(page,sizes) {
       // Allergies and diagnoses keep their calibrated width and wrap down.
       // measured() grows their height without shrinking the user's font.
-      const expandableKeys=new Set(['vitalSignsDays','radiologyDays','labBox3Days','microbiology','therapy','ohbpTherapyBox','followUpControlDays','patientOriginBox','patientHeader','unclassified']);
+      const expandableKeys=new Set(['vitalSignsDays','radiologyDays','microbiology','therapy','ohbpTherapyBox','followUpControlDays','patientOriginBox','patientHeader','unclassified']);
       const blocks=page.source.map(b=>{
         const size=sizes[b.id];
         if(!expandableKeys.has(b.key))return measured(b,size);
@@ -32646,10 +32646,17 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       // placed in reading order against the final positions of earlier blocks.
       const fixedKeys=new Set(['patientHeader','dates','hospitalDays','diagnosis','allergiesBox','patientOriginBox','supplementIdentity']);
       const labKeys=new Set(['labBox1Days','labBox2Days','labBox3Days','labBox4Days']);
-      const order=key=>key==='therapy'?0:labKeys.has(key)?2:key==='radiologyDays'?3:1;
+      // Place urine after the other findings so its length cannot displace coagulation or radiology.
+      const order=({key,options})=>{
+        if(options.afterUrine)return 5;
+        if(key==='labBox3Days')return 4;
+        if(key==='radiologyDays')return 3;
+        if(inlineLabKeys.has(key))return 2;
+        return key==='therapy'?0:1;
+      };
       const occupied=blocks.filter(b=>fixedKeys.has(b.key));
       const movable=blocks.map((b,index)=>({b,index})).filter(({b})=>!fixedKeys.has(b.key))
-        .sort((a,b)=>order(a.b.key)-order(b.b.key) || a.b.field.y-b.b.field.y || a.b.field.x-b.b.field.x || a.index-b.index);
+        .sort((a,b)=>order(a.b)-order(b.b) || a.b.field.y-b.b.field.y || a.b.field.x-b.b.field.x || a.index-b.index);
       let therapyBottom=0;
       for(const {b:captured,index} of movable){
         let original=captured;
@@ -32670,36 +32677,63 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
           const rect={x:candidate.field.x-GAP,y:candidate.field.y-GAP,width:candidate.width+GAP*2,height:candidate.height+GAP*2};
           return !occupied.some(other=>rectsOverlap(rect,{x:other.field.x,y:other.field.y,width:other.width,height:other.height}));
         }
-        let replacement=!besideLabs && fits(original)?original:null;
+        const belowGrid=original.options.afterUrine && original.field.y+original.height>SCANNED_FORM.clinicalBottom;
+        let replacement=!besideLabs && !belowGrid && fits(original)?original:null;
         if(!replacement){
           const ys=[original.field.y,...occupied.map(b=>Math.ceil(b.field.y+b.height+GAP))]
             .filter(y=>y>=original.field.y && y<PAGE.heightPx-MARGIN);
+          if(original.options.afterUrine){
+            const urine=occupied.find(b=>b.key==='labBox3Days');
+            if(urine)ys.push(urine.field.y);
+          }
           // Prefer keeping the day column. A neighbouring free area is the
           // fallback when the vertical space in that column is exhausted.
-          const xs=besideLabs
+          let xs=besideLabs
             ? [Math.ceil(labRight+GAP),Math.max(MARGIN,Math.floor(labLeft-GAP-original.width))]
             : [...new Set([original.field.x,...occupied.map(b=>Math.ceil(b.field.x+b.width+GAP))])]
               .filter(x=>x>=original.field.x && x<PAGE.widthPx-MARGIN).sort((a,b)=>a-b);
-          // RTG: use space to the right of laboratories first, then their left.
+          if(original.key==='labBox3Days'){
+            // Wrap under the admission day, even when the culture occupies a row.
+            xs=[original.field.x];
+          }else if(original.key==='labBox4Days' && original.field.x+original.width>blockBounds(page,original).right){
+            // At the paper edge, use the free side of the same day's lab group.
+            const sameDay=labColumns.filter(b=>b.base.blockIndex===original.base.blockIndex);
+            const left=Math.min(original.field.x,...sameDay.map(b=>b.field.x));
+            xs.push(Math.floor(left-GAP-original.width),...sameDay.map(b=>b.field.x));
+          }
+          if(original.options.afterUrine){
+            xs.push(Math.floor(original.field.x-GAP-original.width));
+          }
+          let fallback=null;
           for(const x of [...new Set(xs)]){
             const maxWidth=besideLabs && x<labLeft
               ? labLeft-GAP-x : blockBounds(page,original).right-x;
             // Preserve therapy's expanded line width when resolving collisions.
             // Returning to the day-cell width unnecessarily splits drug/dose lines.
-            const widths=original.key==='therapy'
+            const widths=original.options.afterUrine ? [original.width] : original.key==='therapy'
               ? [Math.min(original.width,maxWidth)] : [original.width,original.base.width];
-            if(expandableKeys.has(original.key)){
+            if(original.key==='labBox3Days'){
+              // Try the free portion of the row before moving below another block.
+              widths.push(...occupied.map(b=>Math.floor(b.field.x-GAP-x)).filter(w=>w>=original.width/2 && w<original.width));
+            }
+            if(expandableKeys.has(original.key) && !original.options.afterUrine){
               widths.push(...occupied.map(b=>b.field.x-GAP-x).filter(w=>w>original.width),maxWidth);
             }
             for(const y of [...new Set(ys)].sort((a,b)=>a-b)){
-              for(const width of [...new Set(widths)].filter(w=>w>0&&w<=maxWidth).sort((a,b)=>a-b)){
+              for(const width of [...new Set(widths)].filter(w=>w>0&&w<=maxWidth).sort((a,b)=>original.key==='labBox3Days'?b-a:a-b)){
                 const candidate=measured({...original,base:{...original.base,x,y,width}},original.size);
                 if(fits(candidate)){replacement={...candidate,base:original.base};break;}
               }
               if(replacement)break;
             }
+            if(replacement && original.options.afterUrine &&
+              replacement.field.y+replacement.height>SCANNED_FORM.clinicalBottom){
+              fallback ||= replacement;
+              replacement=null;
+            }
             if(replacement)break;
           }
+          replacement ||= fallback;
         }
         blocks[index]=replacement||original;
         occupied.push(blocks[index]);
