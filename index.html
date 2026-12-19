@@ -9951,7 +9951,7 @@ Primjer 3..."></textarea>
   // ============================================================
   // VERZIJA APLIKACIJE — jedini izvor istine
   // ============================================================
-  const APP_VERSION = '0.10.28';
+  const APP_VERSION = '0.10.29';
   const APP_BUILD_SHA = 'dec140eed285';
   const PARSER_VERSION = 'temperaturna-lista-parser-v2';
   const PARSER_PROVENANCE_SCHEMA = 'temperaturna-lista-parser-provenance-v1';
@@ -32021,6 +32021,82 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
   confirmPrintWithoutFirebaseSave = async () => true;
   confirmPrintWithChronicTherapyAdmissionWarning = async () => true; // Admission warning is included in the consolidated prerequisites.
   confirmPrintWithHiddenSections = async () => true; // Visibility warning is consolidated; optional No is intentional.
+  function installQuickImport(source) {
+    const box = document.createElement('div');
+    box.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#eef8fa;border:1px solid #acd4dd;border-radius:10px;padding:8px 12px;margin:0 0 10px';
+    const label = document.createElement('label');
+    label.htmlFor = 'quickImport';
+    label.textContent = 'Uvezi iz ChatGPT-a';
+    label.style.cssText = 'font-weight:650;color:#10566c;margin:0';
+    const input = document.createElement('textarea');
+    input.id = 'quickImport';
+    input.rows = 1;
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.placeholder = 'Ctrl + V  ·  JSON → pregled ispisa';
+    input.style.cssText = 'flex:1 1 240px;min-width:0;min-height:40px!important;height:40px!important;max-height:40px!important;resize:none;margin:0;padding:8px;font-size:14px';
+    const notice = document.createElement('div');
+    notice.setAttribute('role','alert');
+    notice.style.cssText = 'flex-basis:100%;color:#932b19;font-size:14px';
+    notice.hidden = true;
+    box.append(label,input,notice);
+    document.getElementById('wizardStep0').prepend(box);
+    function fail(message) {
+      notice.textContent = message;
+      notice.hidden = false;
+      input.focus();
+    }
+    function run(raw) {
+      input.value = '';
+      notice.hidden = true;
+      if (wizard.busy || wizard.step !== 0) return fail('Pričekajte završetak obrade nalaza.');
+      if (new Blob([raw]).size > PATIENT_JSON_SCHEMA.maxFileSizeBytes) return fail('JSON premašuje 1 MB.');
+      let result;
+      try {
+        const payload = JSON.parse(raw.trim());
+        const item = payload?.data ?? payload;
+        if (!isPlainJsonObject(item) || !['ward','outpatient'].includes(item.patientMode)) return fail('Provjerite način unosa (ward ili outpatient).');
+        if (typeof item.fullName !== 'string' || typeof item.birthYear !== 'string' || !item.admissionDate || !item.diagnosis) return fail('Nedostaju identitet, datum ili dijagnoza.');
+        result = validatePatientJsonPayload(payload);
+        if (!result.ok) return fail(result.message);
+        const d = result.data;
+        if (!d.fullName.trim() || !/^\d{4}$/.test(d.birthYear) || !d.diagnosis.trim()) return fail('Provjerite ime, godište i dijagnozu.');
+        const validDate = s => /^\d{4}-\d\d-\d\d$/.test(s) && Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10) === s;
+        if (!validDate(d.admissionDate) || +d.birthYear < 1850 || +d.birthYear > +d.admissionDate.slice(0,4)) return fail('Provjerite datum i godište.');
+        if ((d.followUpControlDate || d.followUpControl.trim()) && (!validDate(d.followUpControlDate) || d.followUpControlDate < d.admissionDate)) return fail('Nedostaje ili nije ispravan datum kontrole.');
+      } catch {
+        return fail('Neispravan JSON. Kopirajte cijeli blok podataka.');
+      }
+      const previous = getFormData();
+      const occupied = source.value.trim() || isPatientDataDifferentFromEmpty(previous);
+      if (occupied && !window.confirm('Zamijeniti postojeći unos novom listom? Nespremljene promjene će se izgubiti.')) return;
+      try {
+        setFormData(result.data);
+        restoreCurrentParserProvenance(result.parserProvenance);
+        resetCurrentFirebasePatientContext();
+        wizardGo(7);
+        updateDowntimeBackupControls();
+        setStatus('Uvezeno iz ChatGPT-a. Provjerite identitet, datume, terapiju i nalaze prije ispisa.');
+      } catch (error) {
+        setFormData(previous);
+        wizardGo(0);
+        fail('Uvoz nije dovršen. Provjerite prethodni unos.');
+      }
+    }
+    input.addEventListener('input', event => {
+      event.stopPropagation();
+      if (input.value.trim()) run(input.value);
+    });
+    document.addEventListener('paste', event => {
+      if (wizard.step !== 0 || event.defaultPrevented || document.querySelector('dialog[open]')) return;
+      const raw = event.clipboardData?.getData('text/plain')?.trim() || '';
+      if (event.target !== input && (!/^\{/.test(raw) || !/"(patientMode|appVersion|fullName|admissionDate)"\s*:/.test(raw))) return;
+      if (event.target !== input && event.target !== source && event.target.closest('input,textarea,[contenteditable=true]')) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      run(raw);
+    },true);
+  }
   function initWizard() {
     const root=document.getElementById('appRoot'); const legacy=document.querySelector('.sidebar');const preview=document.querySelector('.preview-panel');
     const card=wizardElement('main',{id:'wizardCard'});
@@ -32461,6 +32537,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     const previousGo=wizardGo;wizardGo=function(step){previousGo(step);if(wizard.step===7)review();updateSourceActions();};
     const source=document.getElementById('wizardSource');
     function updateSourceActions(){if(wizard.step===0)document.getElementById('wizardNext').textContent=source.value.trim()?'Obradi nalaz i nastavi':'Ručni unos';}
+    installQuickImport(source);
     source.addEventListener('input',updateSourceActions);
     document.getElementById('wizardStep0').querySelector('button').textContent='Nastavi bez obrade';
     document.getElementById('wizardStep0').querySelector('button').title='Zadržava postojeće podatke bez automatskog raspoređivanja teksta nalaza.';
