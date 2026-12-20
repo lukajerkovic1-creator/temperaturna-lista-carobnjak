@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="hr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Samo terapija</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f1f6f7;color:#143947;font:16px/1.5 system-ui,sans-serif}
+main{max-width:1120px;margin:auto;padding:28px 20px}
+header,footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+a{color:#106077;font-weight:600;text-decoration:none}
+h1{font-size:30px;letter-spacing:-.7px;margin:18px 0}
+section{background:white;border:1px solid #cee0e4;border-radius:16px;padding:20px;min-width:0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+label,h2{font-size:17px;font-weight:650;margin:0}
+p{font-size:14px;color:#496675;margin:6px 0 16px}
+textarea{width:100%;height:420px;resize:vertical;font:16px/1.55 Arial;padding:12px;color:#123442;border-radius:8px;border:1px solid #93b4bd}
+textarea:focus{outline:3px solid #98d7db}
+button{border:none;background:#006878;color:white;padding:12px 20px;border-radius:9px;font:600 16px system-ui;cursor:pointer}
+button:hover{background:#005261}button:disabled{background:#dce7ea;color:#52666e;cursor:default}
+footer{margin-top:16px}
+#preview{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;font-family:Arial;color:black}
+#warning{color:#9a3016;font-weight:600}
+#paper{position:absolute;left:-400mm;top:0;width:297mm;height:209.8mm;background:white;color:black}
+#list{position:absolute;left:60.5mm;top:49.8mm;width:220mm;font:10pt/1.15 Arial,sans-serif;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:800px){.grid{grid-template-columns:1fr}textarea{height:250px}main{padding:14px}}
+@page{size:A4 landscape;margin:0}
+@media print{main{display:none}body{background:white}#paper{position:relative;left:0}body:not(.ready) #paper{display:none}}
+</style>
+<main>
+<header><a href="./" target="_blank" rel="noopener">+ Temperaturna lista</a><span>Odjel · A4 vodoravno</span></header>
+<h1>Samo terapija</h1>
+<div class="grid">
+<section><label for="therapy">Uvezi terapiju iz ChatGPT-a</label>
+<p>Zalijepi popis ili ga upiši. Svaki lijek ide u zaseban redak.</p>
+<textarea id="therapy" placeholder="Ovdje zalijepi terapiju…" autocomplete="off" spellcheck="false" autofocus></textarea>
+</section>
+<section><header><h2>Pregled terapije</h2><strong id="count" aria-live="polite"></strong></header>
+<p>Provjeri lijekove i doze. Ispis počinje u stupcu za ponedjeljak.</p>
+<div id="preview"></div></section>
+</div>
+<footer><div><strong id="warning" role="alert"></strong><p>Za ispis na obrascu odaberi A4 vodoravno, mjerilo 100 %, bez margina, zaglavlja i podnožja.</p></div>
+<button id="print" disabled>Ispiši samo terapiju</button></footer>
+</main>
+<div id="paper" aria-hidden="true"><div id="list"></div></div>
+<script>
+'use strict';
+const byId=id=>document.getElementById(id);
+const input=byId('therapy'), list=byId('list'), printButton=byId('print');
+function refresh(){
+  const rows=input.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  const text=rows.join('\n');
+  list.textContent=byId('preview').textContent=text;
+  byId('count').textContent='Broj stavki · '+rows.length;
+  const overflow=list.offsetHeight+list.offsetTop>byId('paper').clientHeight-45 || list.scrollWidth>list.clientWidth+1;
+  const error=/^[{[]/.test(text)?'Zalijepi samo retke terapije bez JSON-a.':
+    /\[provjeriti|\[potvrditi|\(\?\)/i.test(text)?'Prije ispisa razjasni označene stavke.':
+    overflow?'Terapija ne stane na jednu stranicu. Provjeri duljinu popisa.':'';
+  byId('warning').textContent=error;
+  printButton.disabled=!text||!!error;
+  document.body.classList.toggle('ready',!printButton.disabled);
+}
+input.addEventListener('input',refresh);
+window.addEventListener('pageshow',refresh);
+window.addEventListener('beforeprint',refresh);
+printButton.onclick=()=>{refresh();if(!printButton.disabled)window.print()};
+refresh();
+</script>
+</html>
