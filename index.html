@@ -32039,7 +32039,13 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     notice.setAttribute('role','alert');
     notice.style.cssText = 'flex-basis:100%;color:#932b19;font-size:14px';
     notice.hidden = true;
-    box.append(label,input,notice);
+    const therapyLink = document.createElement('a');
+    therapyLink.href = './terapija.html';
+    therapyLink.target = '_blank';
+    therapyLink.rel = 'noopener noreferrer';
+    therapyLink.textContent = 'Samo terapija';
+    therapyLink.style.cssText = 'background:#106478;color:white;border-radius:8px;padding:9px 14px;text-decoration:none;font-weight:650';
+    box.append(label,input,therapyLink,notice);
     document.getElementById('wizardStep0').prepend(box);
     function fail(message) {
       notice.textContent = message;
