@@ -32731,9 +32731,9 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       return bounds;
     }
     function solve(page,sizes) {
-      // Allergies and diagnoses keep their calibrated width and wrap down.
+      // Patient origin, allergies and diagnoses keep their calibrated width and wrap down.
       // measured() grows their height without shrinking the user's font.
-      const expandableKeys=new Set(['vitalSignsDays','radiologyDays','microbiology','therapy','ohbpTherapyBox','followUpControlDays','patientOriginBox','patientHeader','unclassified']);
+      const expandableKeys=new Set(['vitalSignsDays','radiologyDays','microbiology','therapy','ohbpTherapyBox','followUpControlDays','patientHeader','unclassified']);
       const blocks=page.source.map(b=>{
         const size=sizes[b.id];
         if(!expandableKeys.has(b.key))return measured(b,size);
