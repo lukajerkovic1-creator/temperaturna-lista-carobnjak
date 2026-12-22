@@ -32711,8 +32711,13 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     `;document.head.append(css);
 
     const inlineLabKeys=new Set(['labBox1Days','labBox2Days','labBox4Days']);
+    const leftColumn=['allergiesBox','patientOriginBox','diagnosis','ohbpTherapyBox'];
+    function minimumPt(key){
+      if(key==='patientHeader'||key==='supplementIdentity')return 12;
+      return ['therapy','ohbpTherapyBox','allergiesBox'].includes(key)?10:9;
+    }
     function measured(block,size) {
-      const field={...block.base,fontSize:size*PX_PER_PT,lineHeight:size*PX_PER_PT*1.2};
+      const field={...block.base,fontSize:size*PX_PER_PT,lineHeight:size*PX_PER_PT*(block.leading||1.2)};
       // Two pixels per edge reserve highlight borders, glyph overhang and print rounding.
       const lines=getTextBoxLines(measure,block.text,{...field,width:Math.max(1,field.width-6)},{...block.options,noWrap:inlineLabKeys.has(block.key)});
       measure.font=`${block.options.fontWeight||'bold'} ${field.fontSize}px "Times New Roman", Times, serif`;
@@ -32724,15 +32729,18 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     function horizontal(a,b){return a.field.x < b.field.x+b.width+GAP && b.field.x<a.field.x+a.width+GAP;}
     function blockBounds(page,block){
       const bounds={left:MARGIN,top:MARGIN,right:PAGE.widthPx-MARGIN,bottom:PAGE.heightPx-MARGIN};
-      if(!page.scannedForm || ['patientHeader','diagnosis'].includes(block.key))return bounds;
+      if(!page.scannedForm)return bounds;
+      if(leftColumn.includes(block.key)){
+        bounds.top=SCANNED_FORM.therapyTop+4;
+        bounds.right=SCANNED_FORM.newX[1]-7;
+        bounds.bottom=SCANNED_FORM.clinicalBottom-5;
+        return bounds;
+      }
+      if(block.key==='patientHeader')return bounds;
       // The paper edge is the limit; printed grid cells are layout anchors.
       bounds.right=PAGE.widthPx-MARGIN;bounds.bottom=PAGE.heightPx-MARGIN;
       if(['labBox1Days','labBox2Days','labBox3Days','labBox4Days','radiologyDays'].includes(block.key)){
         bounds.top=SCANNED_FORM.newY[5]+4;
-      }
-      if(block.key==='ohbpTherapyBox'){
-        bounds.right=SCANNED_FORM.newX[1]-7;
-        bounds.bottom=SCANNED_FORM.clinicalBottom-5;
       }
       if(block.key==='therapy'){
         // Terapija smije prijeći granice svoje ćelije svakoga dana u tjednu.
@@ -32742,11 +32750,10 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       }
       return bounds;
     }
-    function solve(page,sizes) {
-      // Patient origin, allergies and diagnoses keep their calibrated width and wrap down.
-      // measured() grows their height without shrinking the user's font.
+    function solve(page,sizes,spacing,share) {
       const expandableKeys=new Set(['vitalSignsDays','radiologyDays','microbiology','therapy','followUpControlDays','patientHeader','unclassified']);
-      const blocks=page.source.map(b=>{
+      const blocks=page.source.map(source=>{
+        const b={...source,leading:spacing[source.id]||1.2};
         const size=sizes[b.id];
         if(!expandableKeys.has(b.key))return measured(b,size);
         // Reserve the width of the user's explicit lines before wrapping.
@@ -32771,7 +32778,22 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         b.field.x=Math.max(b.base.x,...neighbours.map(other=>other.field.x+other.width+GAP));
         placed.push(b);
       }
-      // Resolve collisions by moving content, never by reducing its font.
+      // Pack the left column backwards from the vital signs row, then forwards
+      // from the top. Keep original anchors whenever the remaining space permits.
+      if(share && page.scannedForm){
+        const column=blocks.filter(b=>leftColumn.includes(b.key))
+          .sort((a,b)=>leftColumn.indexOf(a.key)-leftColumn.indexOf(b.key));
+        let end=SCANNED_FORM.clinicalBottom-5;
+        for(const b of [...column].reverse()){
+          b.field.y=Math.min(b.field.y,end-b.height);
+          end=b.field.y-GAP;
+        }
+        let start=SCANNED_FORM.therapyTop+4;
+        for(const b of column){
+          b.field.y=Math.max(start,b.field.y);
+          start=b.field.y+b.height+GAP;
+        }
+      }
       // Header and template labels retain their anchors; clinical blocks are
       // placed in reading order against the final positions of earlier blocks.
       const fixedKeys=new Set(['patientHeader','dates','hospitalDays','diagnosis','allergiesBox','patientOriginBox','supplementIdentity']);
@@ -32811,7 +32833,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
             Math.max(SCANNED_FORM.newY[5]+5,therapyBottom+GAP);
           original={...original,field:{...original.field,x,y:Math.ceil(y)}};
         }
-        if(page.scannedForm && ohbp){
+        if(page.scannedForm && ohbp && !share){
           const lastTop=Math.floor(blockBounds(page,original).bottom-original.height);
           original={...original,field:{...original.field,y:Math.max(MARGIN,Math.min(original.field.y,lastTop))}};
         }
@@ -32828,7 +32850,8 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         }
         const belowGrid=original.options.afterUrine && original.field.y+original.height>SCANNED_FORM.clinicalBottom;
         let replacement=!besideLabs && !belowGrid && fits(original)?original:null;
-        if(!replacement){
+        // Never displace a prescribed therapy to accommodate another block.
+        if(!replacement && original.key!=='therapy' && !ohbp && (share || besideLabs)){
           const ys=[original.field.y,...occupied.map(b=>Math.ceil(b.field.y+b.height+GAP))]
             .filter(y=>y>=original.field.y && y<PAGE.heightPx-MARGIN);
           if(original.options.afterUrine && !culture){
@@ -32865,7 +32888,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
               // Try the free portion of the row before moving below another block.
               widths.push(...occupied.map(b=>Math.floor(b.field.x-GAP-x)).filter(w=>w>=original.width/2 && w<original.width));
             }
-            if(expandableKeys.has(original.key) && !original.options.afterUrine){
+            if(share && expandableKeys.has(original.key) && !original.options.afterUrine){
               widths.push(...occupied.map(b=>b.field.x-GAP-x).filter(w=>w>original.width),maxWidth);
             }
             for(const y of [...new Set(ys)].sort((a,b)=>a-b)){
@@ -32917,8 +32940,54 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       return {blocks,issues:[...issues],violations,sizes:{...sizes},gridShift:0};
     }
     function fit(page) {
-      const sizes=Object.fromEntries(page.source.map(b=>[b.id,blockEdits[b.id]?.size||preferences[b.key]||b.defaultSize]));
-      return solve(page,sizes);
+      const requested=Object.fromEntries(page.source.map(b=>[b.id,
+        Math.max(minimumPt(b.key),blockEdits[b.id]?.size||preferences[b.key]||b.defaultSize)]));
+      const spacing={}, sizes={...requested};
+      let result=solve(page,sizes,spacing,false);
+      // Re-measure only on conflict. Never persist an automatic reduction.
+      for(const leading of [1.13,1.07]){
+        if(!result.issues.length)return result;
+        for(const b of result.blocks)if(result.issues.includes(b.id) && b.lines.length>1)spacing[b.id]=leading;
+        result=solve(page,sizes,spacing,false);
+      }
+      if(!result.issues.length)return result;
+      result=solve(page,sizes,spacing,true);
+      const changed=[];
+      while(result.issues.length){
+        // Reflow can reveal a new collision. Each pass adds at least one
+        // previously untouched block, so even impossible pages terminate.
+        // A full stack may push only its last item past the bottom.
+        // Include multiline predecessors responsible for that displacement.
+        const overflow=result.blocks.filter(b=>result.violations[b.id+':bottom']>0);
+        const affected=result.blocks.filter(b=>result.issues.includes(b.id) ||
+          (b.lines.length>1 && overflow.some(last=>
+            leftColumn.includes(last.key) ? leftColumn.includes(b.key) :
+            b.field.y<last.field.y && (b.key==='therapy' || horizontal(b,last)))));
+        const loose=affected.filter(b=>b.lines.length>1 && spacing[b.id]!==1.07);
+        if(loose.length){
+          loose.forEach(b=>spacing[b.id]=1.07);
+        }else{
+          const candidates=affected.filter(b=>b.size>minimumPt(b.key));
+          if(!candidates.length)break;
+          for(const b of candidates){
+            sizes[b.id]=minimumPt(b.key);
+            changed.push(b.id);
+          }
+        }
+        result=solve(page,sizes,spacing,true);
+      }
+      // Recover the largest fitting half-point size independently per block.
+      // Keep the last verified layout if a larger trial changes the flow.
+      if(!result.issues.length)for(const id of changed){
+        let low=sizes[id]*2,high=Math.floor(requested[id]*2);
+        while(low<high){
+          const mid=Math.ceil((low+high)/2);
+          const trial=solve(page,{...sizes,[id]:mid/2},spacing,true);
+          if(trial.issues.length)high=mid-1;
+          else{low=mid;sizes[id]=mid/2;result=trial;}
+        }
+      }
+      return result;
     }
     function capture(layoutKey,model,pageNumber) {
       const source=[],markers=[], background=document.createElement('canvas');background.width=PAGE.widthPx;background.height=PAGE.heightPx;
@@ -33018,9 +33087,12 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     function errors(){return ensure().flatMap(page=>page.result.issues.map(id=>`${labels[page.source.find(b=>b.id===id).key]||'Podaci'} (${page.number}. str.)`));}
     function announce(message='') {
       const problems=errors();
+      const reduced=documents.flatMap(p=>p.result.blocks.filter(b=>
+        b.size<(blockEdits[b.id]?.size||preferences[b.key]||b.defaultSize))
+        .map(b=>(labels[b.key]||'Podaci')+' ('+p.number+'. str.) '+String(b.size).replace('.',',')+' pt'));
       const moved=[...new Set(documents.flatMap(p=>p.result.blocks.filter(b=>b.field.x!==b.base.x || b.field.y!==b.base.y).map(b=>labels[b.key]||'Podaci')))];
       notice.dataset.error=String(!!problems.length);
-      notice.textContent=problems.length?'Ispis je zaustavljen: za označene blokove nema dovoljno slobodnog prostora bez preklapanja. Font je sačuvan. Provjerite označeni sadržaj. '+[...new Set(problems)].join(', '):message || (moved.length?'Blokovi su pomaknuti radi izbjegavanja preklapanja: '+moved.join(', ')+'. Veličine fonta su sačuvane.':'Kliknite tekstualni blok za uređivanje teksta i fonta.');
+      notice.textContent=problems.length?'Ispis je zaustavljen: za označene blokove nema dovoljno slobodnog prostora bez preklapanja. Tekst ne stane uz dopuštene veličine slova. Provjerite označeni sadržaj. '+[...new Set(problems)].join(', '):reduced.length?'Automatski prilagođena veličina slova — '+[...new Set(reduced)].join(', ')+'.':message || (moved.length?'Blokovi su pomaknuti radi izbjegavanja preklapanja: '+moved.join(', ')+'. Tekst je automatski prilagođen.':'Kliknite tekstualni blok za uređivanje teksta i fonta.');
     }
     function paint(canvas,page,suppress=false,showLabHighlights=false,forPrint=false) {
       canvas.dataset.measuredPage=String(page.number);
@@ -33090,7 +33162,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       feedback.textContent='';selected=block.id;
       const parent=fullscreenDialog.open?fullscreenDialog:document.body;if(menu.parentNode!==parent)parent.append(menu);
       menu.hidden=false;title.textContent=labels[block.key]||block.key;
-      input.value=String(block.size);editor.value=block.text;updateEditorFont();
+      input.min=String(minimumPt(block.key));input.value=String(block.size);editor.value=block.text;updateEditorFont();
       savedLabel.textContent=hospitalDayDraft?'Upišite broj dana. Svi dani u pregledu odmah se prilagođavaju. Primijeni sprema promjenu; Odustani vraća prethodni niz.':'Uređujete ovaj blok na listi. Nakon primjene odaberite Spremi na računalo za spremanje u datoteku pacijenta.';
       if(!menu.open)menu.showModal();refreshScreenPreview();editor.focus();
     }
@@ -33116,14 +33188,14 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       refreshScreenPreview();feedback.textContent='Svi dani su preračunati. Odaberite Primijeni za spremanje.';
     });
     function change(value,resetting=false){const b=active();if(!b)return;
-      const parsed=resetting?b.defaultSize:Number(String(value).replace(',','.'));
-      if(!Number.isFinite(parsed)||parsed<MIN||parsed>MAX){feedback.textContent='Unesite veličinu od 8 do 40 pt.';return;}
+      const parsed=resetting?Math.max(minimumPt(b.key),b.defaultSize):Number(String(value).replace(',','.'));
+      if(!Number.isFinite(parsed)||parsed<minimumPt(b.key)||parsed>MAX){feedback.textContent=`Unesite veličinu od ${minimumPt(b.key)} do 40 pt.`;return;}
       input.value=String(Math.round(parsed*2)/2);updateEditorFont();feedback.textContent='Promjene će se spremiti pritiskom na Primijeni.';
     }
     apply.onclick=()=>{
       const b=active(),page=documents[screenPreviewIndex];if(!b)return;
       const requested=Number(input.value);
-      if(!Number.isFinite(requested)||requested<MIN||requested>MAX){feedback.textContent='Unesite veličinu od 8 do 40 pt.';input.focus();return;}
+      if(!Number.isFinite(requested)||requested<minimumPt(b.key)||requested>MAX){feedback.textContent=`Unesite veličinu od ${minimumPt(b.key)} do 40 pt.`;input.focus();return;}
       if(hospitalDayDraft){
         const start=hospitalDayDraftStart();
         if(start===null){feedback.textContent='Unesite cijeli broj tako da početni dan liste bude najmanje 1.';return;}
@@ -33143,12 +33215,11 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       }
       const source=page.source.find(item=>item.id===b.id);
       source.text=editor.value.replace(/\r\n?/g,'\n');
-      const fixed={...page.result.sizes},applied=Math.round(requested*2)/2;
-      const result=solve(page,{...fixed,[b.id]:applied});
+      const applied=Math.round(requested*2)/2;
       blockEdits[b.id]={source:source.originalText,text:source.text,size:applied};
-      page.result=result;
+      page.result=fit(page);
       cacheKey=JSON.stringify([getFormData(),state.calibration,state.previewListCount,state.previewTherapyCarryByPair,Object.values(state.images).map(img=>[img?.complete,img?.naturalWidth])]);
-      noticeText='Izmjene su primijenjene. Odabrani font je sačuvan; raspored blokova je ponovno izračunat.';
+      noticeText='Izmjene su primijenjene. Tekst je prilagođen prostoru na listi.';
       markPatientSyncDirty();paint(els.canvas1,documents[0],false,true);paint(els.canvas2,documents[1],false,true);hide();
     };
     cancel.onclick=hide;menu.addEventListener('cancel',event=>{event.preventDefault();hide();});
