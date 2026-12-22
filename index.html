@@ -24455,7 +24455,7 @@ function normalizeOhbpFusedSectionLabels(value) {
       const field = moveMicrobiologyFieldBelowOverlaps(ctx, text, baseField, occupiedRects, microbiologyRenderOptions);
       const item = {
         text,
-        field
+        field, urineCulture: false
       };
       fields.push(item);
       const rect = getRenderedFieldRect(ctx, text, field, microbiologyRenderOptions);
@@ -24466,6 +24466,7 @@ function normalizeOhbpFusedSectionLabels(value) {
     let urineMicrobiologyItem = null;
     if (urineLabels.length) {
       urineMicrobiologyItem = pushMicrobiologyField(urineLabels.join('\n'), urineLabels.length, Math.min(130, microbiologyWidth));
+      urineMicrobiologyItem.urineCulture = true;
     }
     if (stoolLabels.length) {
       const stoolText = stoolLabels.join('\n');
@@ -24511,7 +24512,7 @@ function normalizeOhbpFusedSectionLabels(value) {
     const hemocultureField = resolveMicrobiologyHemocultureField(ctx, layoutKey, layout, model, dynamicLabYOffset);
     if (hemocultureField) drawTextBox(ctx, 'HKx2', hemocultureField, { noWrap: true, fontWeight: MICROBIOLOGY_FONT_WEIGHT, blockKey:'microbiology' });
     resolveMicrobiologyUrineFields(ctx, layout, model, dynamicLabYOffset)
-      .forEach((item) => drawTextBox(ctx, item.text, item.field, { afterUrine:true, noWrap: true, fontWeight: MICROBIOLOGY_FONT_WEIGHT, blockKey:'microbiology' }));
+      .forEach((item) => drawTextBox(ctx, item.text, item.field, { afterUrine:true, urineCulture:item.urineCulture, dayIndex:model.admissionDayIndex, noWrap: true, fontWeight: MICROBIOLOGY_FONT_WEIGHT, blockKey:'microbiology' }));
   }
 
   function resolveRadiologyField(ctx, layout, model, dayIndex, dynamicLabYOffset = 0) {
@@ -32605,6 +32606,12 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     if(['labBox1Days','labBox2Days','labBox3Days','labBox4Days','radiologyDays'].includes(key)){
       mapped.y=Math.max(mapped.y,SCANNED_FORM.newY[5]+5);
     }
+    if(key==='ohbpTherapyBox'){
+      // Ignore the old renderer's horizontal fallback into the laboratory grid.
+      const left=mapScannedField(layout.ohbpTherapyBox).x;
+      mapped.x=Math.max(SCANNED_FORM.newX[0]+5,Math.min(left,SCANNED_FORM.newX[1]-120));
+      mapped.width=SCANNED_FORM.newX[1]-8-mapped.x;
+    }
     if(key==='vitalSignsDays'){
       // Start in the blood-pressure row, then continue into the next two rows.
       mapped.y=SCANNED_FORM.clinicalBottom+4;
@@ -32722,6 +32729,10 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       if(['labBox1Days','labBox2Days','labBox3Days','labBox4Days','radiologyDays'].includes(block.key)){
         bounds.top=SCANNED_FORM.newY[5]+4;
       }
+      if(block.key==='ohbpTherapyBox'){
+        bounds.right=SCANNED_FORM.newX[1]-7;
+        bounds.bottom=SCANNED_FORM.clinicalBottom-5;
+      }
       if(block.key==='therapy'){
         // Terapija smije prijeći granice svoje ćelije svakoga dana u tjednu.
         // Raspored i dalje provjerava sudare s drugim tekstom i rub dokumenta.
@@ -32733,7 +32744,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     function solve(page,sizes) {
       // Patient origin, allergies and diagnoses keep their calibrated width and wrap down.
       // measured() grows their height without shrinking the user's font.
-      const expandableKeys=new Set(['vitalSignsDays','radiologyDays','microbiology','therapy','ohbpTherapyBox','followUpControlDays','patientHeader','unclassified']);
+      const expandableKeys=new Set(['vitalSignsDays','radiologyDays','microbiology','therapy','followUpControlDays','patientHeader','unclassified']);
       const blocks=page.source.map(b=>{
         const size=sizes[b.id];
         if(!expandableKeys.has(b.key))return measured(b,size);
@@ -32766,7 +32777,8 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       const labKeys=new Set(['labBox1Days','labBox2Days','labBox3Days','labBox4Days']);
       // Place urine after the other findings so its length cannot displace coagulation or radiology.
       const order=({key,options})=>{
-        if(options.afterUrine)return 5;
+        if(options.urineCulture)return 5;
+        if(options.afterUrine)return 6;
         if(key==='labBox3Days')return 4;
         if(key==='radiologyDays')return 3;
         if(inlineLabKeys.has(key))return 2;
@@ -32784,6 +32796,24 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         }
         const labColumns=occupied.filter(b=>inlineLabKeys.has(b.key));
         const labs=labColumns.length?labColumns:occupied.filter(b=>labKeys.has(b.key));
+        // Use the final measured lines, including font changes and any therapy offset.
+        const culture=original.options.urineCulture;
+        const urineBlock=original.key==='labBox3Days';
+        const ohbp=original.key==='ohbpTherapyBox';
+        if(page.scannedForm && (urineBlock || culture)){
+          const day=culture?original.options.dayIndex:original.base.blockIndex;
+          const sameDay=labColumns.filter(b=>b.base.blockIndex===day);
+          const urine=culture && occupied.find(b=>b.key==='labBox3Days' && b.base.blockIndex===day);
+          const x=urine?urine.field.x:original.field.x;
+          const y=urine ? urine.field.y+urine.height+GAP :
+            sameDay.length ? Math.max(...sameDay.map(b=>b.field.y+b.height))+original.field.lineHeight :
+            Math.max(SCANNED_FORM.newY[5]+5,therapyBottom+GAP);
+          original={...original,field:{...original.field,x,y:Math.ceil(y)}};
+        }
+        if(page.scannedForm && ohbp){
+          const lastTop=Math.floor(blockBounds(page,original).bottom-original.height);
+          original={...original,field:{...original.field,y:Math.max(MARGIN,Math.min(original.field.y,lastTop))}};
+        }
         const besideLabs=original.key==='radiologyDays' && labs.length>0;
         const labLeft=besideLabs?Math.min(...labs.map(b=>b.field.x)):0;
         const labRight=besideLabs?Math.max(...labs.map(b=>b.field.x+b.width)):0;
@@ -32800,7 +32830,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         if(!replacement){
           const ys=[original.field.y,...occupied.map(b=>Math.ceil(b.field.y+b.height+GAP))]
             .filter(y=>y>=original.field.y && y<PAGE.heightPx-MARGIN);
-          if(original.options.afterUrine){
+          if(original.options.afterUrine && !culture){
             const urine=occupied.find(b=>b.key==='labBox3Days');
             if(urine)ys.push(urine.field.y);
           }
@@ -32810,8 +32840,8 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
             ? [Math.ceil(labRight+GAP),Math.max(MARGIN,Math.floor(labLeft-GAP-original.width))]
             : [...new Set([original.field.x,...occupied.map(b=>Math.ceil(b.field.x+b.width+GAP))])]
               .filter(x=>x>=original.field.x && x<PAGE.widthPx-MARGIN).sort((a,b)=>a-b);
-          if(original.key==='labBox3Days'){
-            // Wrap under the admission day, even when the culture occupies a row.
+          if(urineBlock || culture || ohbp){
+            // These three fields must stay in their respective columns.
             xs=[original.field.x];
           }else if(original.key==='labBox4Days' && original.field.x+original.width>blockBounds(page,original).right){
             // At the paper edge, use the free side of the same day's lab group.
@@ -32819,7 +32849,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
             const left=Math.min(original.field.x,...sameDay.map(b=>b.field.x));
             xs.push(Math.floor(left-GAP-original.width),...sameDay.map(b=>b.field.x));
           }
-          if(original.options.afterUrine){
+          if(original.options.afterUrine && !culture){
             xs.push(Math.floor(original.field.x-GAP-original.width));
           }
           let fallback=null;
