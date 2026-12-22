@@ -32031,6 +32031,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     label.style.cssText = 'font-weight:650;color:#10566c;margin:0';
     const input = document.createElement('textarea');
     input.id = 'quickImport';
+    input.title = 'Uvezi JSON i otvori pregled ispisa';
     input.rows = 1;
     input.autocomplete = 'off';
     input.spellcheck = false;
@@ -32958,16 +32959,41 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         return {source,background,number:index+3,supplement:true};
       });
     }
+    // Prepare only blank UI resources, once. Never retain the populated canvas here.
+    let blankReviewCanvas=null, reviewStarted=false;
+    function makeReviewCanvas(){
+      const canvas=document.createElement('canvas');
+      canvas.width=1754; canvas.height=1241;
+      return canvas;
+    }
+    function prepareReview(){
+      if(reviewStarted || wizard.step!==0) return;
+      for(const weight of [400,500,600]){
+        document.fonts.load(weight+' 16px "List Review"').catch(()=>{});
+      }
+      const canvas=makeReviewCanvas();
+      const ctx=canvas.getContext('2d');
+      if(!ctx) return;
+      ctx.save();
+      ctx.fillStyle='#fff';
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.restore();
+      blankReviewCanvas=canvas;
+    }
+    if(window.requestIdleCallback) window.requestIdleCallback(prepareReview,{timeout:1500});
+    else setTimeout(prepareReview,0);
+
     function ensure() {
-      const data=getFormData(), model=deriveDocumentModel(data);
+      const data=getFormData();
       const signature=JSON.stringify([data,state.calibration,state.previewListCount,state.previewTherapyCarryByPair,Object.values(state.images).map(img=>[img?.complete,img?.naturalWidth])]);
       if(signature!==cacheKey){
+        const model=deriveDocumentModel(data);
         documents=[];
         const pair=state.previewPagePairStart,index=state.previewListIndex;
         try {
           for(let start=1;start<=model.previewListCount;start+=2){
             state.previewPagePairStart=state.previewListIndex=start;
-            const pairModel=deriveDocumentModel(data);
+            const pairModel=start===model.previewPagePairStart ? model : deriveDocumentModel(data);
             for(let slot=1;slot<=2;slot++){
               const page=capture(slot===1?pairModel.page1LayoutKey:pairModel.page2LayoutKey,pairModel,slot);
               page.number=start+slot-1;
@@ -33025,7 +33051,9 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     getPrintOverrideWarnings=function(){return getClinicalPrintPrerequisiteIssues();};
     refreshScreenPreview=function(){
       ensure();screenPreviewIndex=Math.max(0,Math.min(screenPreviewIndex,documents.length-1));
-      const canvas=document.createElement('canvas');canvas.width=1754;canvas.height=1241;
+      reviewStarted=true;
+      const canvas=blankReviewCanvas || makeReviewCanvas();
+      blankReviewCanvas=null;
       paint(canvas,documents[screenPreviewIndex],false,true);canvas.setAttribute('role','img');
       canvas.setAttribute('aria-label',`Pregled stranice ${screenPreviewIndex+1} od ${documents.length}. Kliknite podatke za uređivanje teksta i fonta.`);
       previewStage.replaceChildren(canvas);sheetCount.textContent=`${screenPreviewIndex+1} / ${documents.length}`;
