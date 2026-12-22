@@ -32850,6 +32850,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         if(!c.text||error){courseError.textContent=!c.text?'Upišite lijek ili uklonite prazan redak.':error;row.scrollIntoView({block:'nearest'});return;}
         next.push(c);
       }
+      therapyHistory.record('antimicrobialCourses',JSON.stringify(antimicrobialCourses),JSON.stringify(next));
       antimicrobialCourses=next;updateCourseButton();courseDialog.close();wizardChanged('antimicrobialCourses');
       if(wizard.step===7){wizardGo(7);refreshScreenPreview();}
     };
@@ -32857,6 +32858,106 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     courseDialog.showModal();
   }
   courseButton.onclick=openCourses;
+  // Only the active patient's wizard edits live here. Never export the stacks.
+  function installTherapyHistory() {
+    const bar = wizardElement('div',{id:'therapyActions'});
+    const undo = wizardElement('button',{type:'button',id:'wizardTherapyUndo','aria-keyshortcuts':'Control+z'},'↶ Poništi');
+    const redo = wizardElement('button',{type:'button',id:'wizardTherapyRedo','aria-keyshortcuts':'Control+y'},'↷ Ponovi');
+    courseButton.replaceWith(bar);
+    bar.append(courseButton,undo,redo);
+    document.head.append(wizardElement('style',{},`
+      #therapyActions{display:flex;align-items:stretch;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+      #therapyActions #courseButton{flex:1 1 235px;width:auto;margin:0}
+      #therapyActions button:not(#courseButton){background:white;border:1px solid #93b7bf;color:#11565b;border-radius:9px;padding:6px 10px;font:600 15px system-ui;cursor:pointer}
+      #therapyActions button:disabled{opacity:.5;cursor:default}
+      #therapyActions button:enabled:hover{background:#e2f5f3}
+    `));
+    const past=[], future=[];
+    const fields=[els.therapy,els.ohbpTherapy];
+    const labels={therapy:'kronična terapija',ohbpTherapy:'terapija u OHBP-u',antimicrobialCourses:'antimikrobna terapija'};
+    let last={}, group=null;
+    function refresh(){
+      for(const [button,stack,label] of [[undo,past,'Poništi (Ctrl+Z)'],[redo,future,'Ponovi (Ctrl+Y)']]){
+        button.disabled=!stack.length;
+        button.title=label+(stack.length?' · '+labels[stack.at(-1).key]:'');
+      }
+    }
+    function reset(){
+      group=null;
+      past.length=future.length=state.therapyValidation.undoStack.length=0;
+      for(const field of fields) last[field.id]=field.value;
+      refresh();
+    }
+    function record(key,before,after,kind='',caret=null){
+      if(before===after)return;
+      const now=performance.now();
+      if(kind && group?.kind===kind && group.key===key && group.end===caret &&
+         now-group.time<900 && past.at(-1)?.after===before){
+        past.at(-1).after=after;
+      }else{
+        past.push({key,before,after});
+        if(past.length>20)past.shift();
+      }
+      group=kind?{key,kind,time:now,end:els[key].selectionStart}:null;
+      future.length=0;
+      refresh();
+    }
+    for(const field of fields){
+      let caret=null;
+      field.addEventListener('beforeinput',event=>{
+        caret=field.selectionStart===field.selectionEnd?field.selectionStart:null;
+        if(event.inputType==='historyUndo'||event.inputType==='historyRedo'){
+          event.preventDefault();
+          move(event.inputType==='historyRedo');
+        }
+      });
+      field.addEventListener('blur',()=>{group=null;});
+      field.addEventListener('input',event=>{
+        const kind=caret!==null && ['insertText','deleteContentBackward','deleteContentForward'].includes(event.inputType)?event.inputType:'';
+        record(field.id,last[field.id],field.value,kind,caret);
+        last[field.id]=field.value;
+        caret=null;
+      });
+    }
+    function move(forward){
+      const from=forward?future:past, to=forward?past:future;
+      if(!from.length)return;
+      group=null;
+      const entry=from.pop(), key=entry.key;
+      const value=forward?entry.after:entry.before;
+      to.push(entry);
+      if(key==='antimicrobialCourses'){
+        antimicrobialCourses=JSON.parse(value);
+        updateCourseButton();
+        courseButton.focus();
+      }else{
+        const field=els[key];
+        last[key]=field.value=value;
+        field.focus();
+        field.setSelectionRange(value.length,value.length);
+        if(field===els.therapy)syncTherapyEditorFromTextarea();
+        field.dispatchEvent(new Event('input',{bubbles:true}));
+      }
+      refresh();
+      wizardChanged(key);
+    }
+    undo.onclick=()=>move(false);
+    redo.onclick=()=>move(true);
+    document.addEventListener('keydown',event=>{
+      if(wizard.step!==3 || event.defaultPrevented || event.isComposing || event.altKey ||
+         !(event.ctrlKey||event.metaKey) || document.querySelector('dialog[open]') ||
+         ![...fields,undo,redo,courseButton,document.body].includes(event.target))return;
+      const key=event.key.toLowerCase();
+      if(key!=='z' && key!=='y')return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      move(key==='y'||event.shiftKey);
+    },true);
+    reset();
+    return {reset,record};
+  }
+  const therapyHistory=installTherapyHistory();
+
   function initPrintBlocks() {
     const STORE = 'temperaturna-lista.print-fonts.pt.v1';
     const PX_PER_PT = PAGE.widthPx / (297 / 25.4 * 72);
@@ -32882,7 +32983,8 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     setFormData=function(data={}){
       antimicrobialCourses=(data.antimicrobialCourses||[]).map(c=>({...c}));
       updateCourseButton();if(courseDialog.open)courseDialog.close();
-      blockEdits=JSON.parse(JSON.stringify(data.printBlockEdits||{}));cacheKey='';return oldSet(data);};
+      blockEdits=JSON.parse(JSON.stringify(data.printBlockEdits||{}));cacheKey='';
+      try { return oldSet(data); } finally { therapyHistory.reset(); }};
     const oldValidate=validatePatientDataObject;
     validatePatientDataObject=function(candidate){
       if(!isPlainJsonObject(candidate))return oldValidate(candidate);
