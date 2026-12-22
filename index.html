@@ -32775,12 +32775,12 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       // placed in reading order against the final positions of earlier blocks.
       const fixedKeys=new Set(['patientHeader','dates','hospitalDays','diagnosis','allergiesBox','patientOriginBox','supplementIdentity']);
       const labKeys=new Set(['labBox1Days','labBox2Days','labBox3Days','labBox4Days']);
-      // Place urine after the other findings so its length cannot displace coagulation or radiology.
+      // Reserve the complete laboratory column before placing radiology.
       const order=({key,options})=>{
         if(options.urineCulture)return 5;
         if(options.afterUrine)return 6;
         if(key==='labBox3Days')return 4;
-        if(key==='radiologyDays')return 3;
+        if(key==='radiologyDays')return 7;
         if(inlineLabKeys.has(key))return 2;
         return key==='therapy'?0:1;
       };
@@ -32795,7 +32795,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
           original={...measured({...original,base:{...original.base,x:original.field.x,y:Math.ceil(therapyBottom+GAP),width:original.width}},original.size),base:original.base};
         }
         const labColumns=occupied.filter(b=>inlineLabKeys.has(b.key));
-        const labs=labColumns.length?labColumns:occupied.filter(b=>labKeys.has(b.key));
+        const labs=occupied.filter(b=>labKeys.has(b.key)||b.options.urineCulture);
         // Use the final measured lines, including font changes and any therapy offset.
         const culture=original.options.urineCulture;
         const urineBlock=original.key==='labBox3Days';
