@@ -33233,4 +33233,13 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
 })();
 
 </script>
+<script>
+if ('serviceWorker' in navigator && location.protocol !== 'file:' &&
+    location.pathname.startsWith('/temperaturna-lista-carobnjak/') && window === window.top) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js', {scope:'./', updateViaCache:'none'})
+      .catch(() => console.warn('Lokalna predmemorija aplikacije nije dostupna.'));
+  }, {once:true});
+}
+</script>
 </body></html>

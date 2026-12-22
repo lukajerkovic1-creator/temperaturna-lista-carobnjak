@@ -1,0 +1,58 @@
+'use strict';
+// This scope shares its origin with other GitHub Pages projects.
+const scope = self.registration.scope;
+const prefix = 'temperaturna-lista-carobnjak:static:';
+const name = prefix + '1';
+const index = new URL('index.html', scope).href;
+const therapy = new URL('terapija.html', scope).href;
+const routes = new Map([[scope, index], [index, index], [therapy, therapy]]);
+const pending = new Map();
+
+// Never cache a navigation request, its headers, a rendered form or a message.
+// Only fetch these two public files ourselves, without credentials or referrer.
+async function update(url) {
+  if (pending.has(url)) return pending.get(url);
+  const task = (async () => {
+    const res = await fetch(url, {credentials:'omit', referrerPolicy:'no-referrer',
+      redirect:'error', mode:'same-origin', cache:'no-cache'});
+    if (res.status !== 200 || res.type !== 'basic' || res.url !== url ||
+        !/^text\/html\b/i.test(res.headers.get('content-type') || '') ||
+        /private|no-store/i.test(res.headers.get('cache-control') || '') ||
+        /cookie|authorization|\*/i.test(res.headers.get('vary') || '')) return;
+    const html = await res.clone().text();
+    const title = url === index ? 'Temperaturna lista' : 'Samo terapija';
+    if (!html.includes('<title>' + title + '</title>') ||
+        !html.includes("navigator.serviceWorker.register('./sw.js'") ||
+        !html.trimEnd().endsWith('</html>')) return;
+    const cache = await caches.open(name);
+    await cache.put(url, res);
+  })();
+  pending.set(url, task);
+  try { await task; } finally { pending.delete(url); }
+}
+
+self.addEventListener('install', event => {
+  event.waitUntil(Promise.all([update(index),update(therapy)]).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', event => {
+  event.waitUntil((async () => {
+    for (const key of await caches.keys()) {
+      if (key.startsWith(prefix) && key !== name) await caches.delete(key);
+    }
+    await self.clients.claim();
+  })());
+});
+self.addEventListener('fetch', event => {
+  const req = event.request;
+  const url = routes.get(req.url);
+  if (!url || req.cache === 'no-store' || req.method !== 'GET' || req.mode !== 'navigate' ||
+      req.destination !== 'document' || req.headers.has('range') ||
+      req.headers.has('authorization')) return;
+  // Reload requests use the network. Normal visits use the last valid release
+  // immediately while a conditional check prepares the following visit.
+  const refresh = update(url).catch(() => {});
+  event.waitUntil(refresh);
+  if (req.cache === 'reload' || req.cache === 'no-cache') return;
+  event.respondWith(caches.open(name).then(cache => cache.match(url))
+    .catch(() => null).then(hit => hit || fetch(req)));
+});

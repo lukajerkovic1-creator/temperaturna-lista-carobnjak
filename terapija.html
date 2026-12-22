@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; worker-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
 <title>Samo terapija</title>
 <style>
 *{box-sizing:border-box}
@@ -67,5 +67,14 @@ window.addEventListener('pageshow',refresh);
 window.addEventListener('beforeprint',refresh);
 printButton.onclick=()=>{refresh();if(!printButton.disabled)window.print()};
 refresh();
+</script>
+<script>
+if ('serviceWorker' in navigator && location.protocol !== 'file:' &&
+    location.pathname.startsWith('/temperaturna-lista-carobnjak/') && window === window.top) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js', {scope:'./', updateViaCache:'none'})
+      .catch(() => console.warn('Lokalna predmemorija aplikacije nije dostupna.'));
+  }, {once:true});
+}
 </script>
 </html>
