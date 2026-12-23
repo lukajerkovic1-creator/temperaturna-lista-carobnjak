@@ -23492,9 +23492,7 @@ function normalizeOhbpFusedSectionLabels(value) {
         issues.push('Provjerite uzorkovanje '+stamp+' i pripadajuće rezultate.');continue;
       }
       if(boxes.warnings.some(w=>w.type==='duplicate-lab-value'))
-        issues.push(stamp+' — različite vrijednosti istog parametra. Odvojite uzorkovanja datumom i vremenom.');
-      if(samples.some(s=>s.iso===iso && (!s.time||!time||s.time.replace(/^(\d\d:\d\d):00$/,'$1')===time.replace(/^(\d\d:\d\d):00$/,'$1'))))
-        issues.push(date+' — za svako uzorkovanje navedite različito vrijeme.');
+        issues.push(stamp+' — različite vrijednosti istog parametra. Ponovite datum za svako uzorkovanje i dodajte vrijeme ako je poznato.');
       const before=iso<admissionIso;
       const offset=isoDay(iso)-first;
       const page=before?1:1+Math.floor(offset/7);
@@ -23504,7 +23502,28 @@ function normalizeOhbpFusedSectionLabels(value) {
       result.requiredPages=Math.max(result.requiredPages,2*Math.ceil(page/2));
       samples.push({iso,time,stamp,boxes,before,page,day:before?getMondayIndex(admission):offset%7});
     }
-    samples.sort((a,b)=>a.iso.localeCompare(b.iso)||a.time.localeCompare(b.time));
+    // A date alone does not identify a specimen. Keep source order on
+    // partially timed days and distinguish even identical clock readings.
+    const days=new Map();
+    for(const s of samples){
+      if(!days.has(s.iso))days.set(s.iso,[]);
+      days.get(s.iso).push(s);
+    }
+    for(const day of days.values()){
+      if(day.every(s=>s.time))day.sort((a,b)=>a.time.localeCompare(b.time));
+      const key=s=>s.time.replace(/^(\d\d:\d\d):00$/,'$1');
+      const counts=new Map();
+      for(const s of day)counts.set(key(s),(counts.get(key(s))||0)+1);
+      day.forEach((s,i)=>{
+        s.heading=s.time;
+        if(day.length>1 && (!s.time || counts.get(key(s))>1)){
+          s.heading=(i+1)+'. nalaz '+(s.time||'(bez satnice)');
+          s.stamp=formatIsoDateToCroatian(s.iso)+' '+s.heading;
+        }
+      });
+    }
+    samples.length=0;
+    for(const iso of [...days.keys()].sort())samples.push(...days.get(iso));
     return result;
   }
 
@@ -33028,7 +33047,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     try { const saved=JSON.parse(localStorage.getItem(STORE)||'{}');
       for(const [key,size] of Object.entries(saved)) if(/^[a-zA-Z0-9]+$/.test(key) && Number.isFinite(size) && size>=MIN && size<=MAX) preferences[key]=size;
     } catch(error) { /* Malformed or unavailable storage must not prevent clinical entry. */ }
-    let labIssues=[],courseIssue="";
+    let labIssues=[],expectedLabs=[],courseIssue="";
     let cacheKey='', documents=[], selected=null, noticeText='', blockEdits={};
     const measure=document.createElement('canvas').getContext('2d');
     const nativeDraw=originalClinicalDraw;
@@ -33202,8 +33221,8 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       for(const sample of block.options.samples){
         if(line)line+=0.35;
         if(sample.before)add('Prije prijema',0,width);
-        if(sample.before || sample.time || block.options.samples.some(s=>s.before)){
-          add(block.options.samples.some(s=>s.before)?sample.stamp:sample.time,0,width);
+        if(sample.before || sample.heading || block.options.samples.some(s=>s.before)){
+          add(block.options.samples.some(s=>s.before)?sample.stamp:sample.heading,0,width);
         }
         const groups=sample.boxes.map(box=>box?box.split('\n'):[]);
         const right=groups[1].concat(groups[3]);
@@ -33590,6 +33609,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         const courses=(data.antimicrobialCourses||[]).map(c=>({...c,...courseDay(c,data.admissionDate)}));
         courseIssue=courses.find(c=>c.error)?.error||'';
         labIssues=model.timeline.issues;
+        expectedLabs=model.timeline.samples;
         documents=[];
         const pair=state.previewPagePairStart,index=state.previewListIndex;
         try {
@@ -33638,6 +33658,14 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         .map(b=>(labels[b.key]||'Podaci')+' ('+p.number+'. str.) '+String(b.size).replace('.',',')+' pt'));
       const moved=[...new Set(documents.flatMap(p=>p.result.blocks.filter(b=>b.field.x!==b.base.x || b.field.y!==b.base.y).map(b=>labels[b.key]||'Podaci')))];
       notice.dataset.error=String(!!problems.length);
+      // Report only aggregate layout status to the local import verifier.
+      const labs=documents.flatMap(p=>p.result.blocks.filter(b=>b.key==='datedLab' &&
+        b.rows?.length && !p.result.issues.includes(b.id)).flatMap(b=>b.options.samples));
+      const sampleKey=s=>JSON.stringify([s.iso,s.stamp,s.page,s.day,s.boxes]);
+      notice.dataset.labCount=String(labs.length);
+      notice.dataset.labStatus=!els.labRaw.value.trim()?'empty':(!labIssues.length &&
+        labs.length>0 && labs.length===expectedLabs.length &&
+        labs.every((s,i)=>sampleKey(s)===sampleKey(expectedLabs[i]))?'complete':'review');
       if(courseIssue){notice.textContent='Ispis zaustavljen. Antimikrobna terapija — '+courseIssue;return;}
       if(labIssues.length){notice.textContent='Ispis zaustavljen. Laboratorij — '+labIssues[0];return;}
       notice.textContent=problems.length?'Ispis je zaustavljen: za označene blokove nema dovoljno slobodnog prostora bez preklapanja. Tekst ne stane uz dopuštene veličine slova. Provjerite označeni sadržaj. '+[...new Set(problems)].join(', '):reduced.length?'Automatski prilagođena veličina slova — '+[...new Set(reduced)].join(', ')+'.':message || (moved.length?'Blokovi su pomaknuti radi izbjegavanja preklapanja: '+moved.join(', ')+'. Tekst je automatski prilagođen.':'Kliknite tekstualni blok za uređivanje teksta i fonta.');
