@@ -24625,7 +24625,7 @@ function normalizeOhbpFusedSectionLabels(value) {
   function drawMicrobiologySamples(ctx, layoutKey, layout, model, dynamicLabYOffset = 0) {
     if (!hasSelectedMicrobiologySamples(model?.microbiologySamples || {})) return;
     const hemocultureField = resolveMicrobiologyHemocultureField(ctx, layoutKey, layout, model, dynamicLabYOffset);
-    if (hemocultureField) drawTextBox(ctx, 'HKx2', hemocultureField, { noWrap: true, fontWeight: MICROBIOLOGY_FONT_WEIGHT, blockKey:'microbiology' });
+    if (hemocultureField) drawTextBox(ctx, 'HKx2', hemocultureField, { hemoculture:true, dayIndex:model.admissionDayIndex, noWrap: true, fontWeight: MICROBIOLOGY_FONT_WEIGHT, blockKey:'microbiology' });
     resolveMicrobiologyUrineFields(ctx, layout, model, dynamicLabYOffset)
       .forEach((item) => drawTextBox(ctx, item.text, item.field, { afterUrine:true, urineCulture:item.urineCulture, dayIndex:model.admissionDayIndex, noWrap: true, fontWeight: MICROBIOLOGY_FONT_WEIGHT, blockKey:'microbiology' }));
   }
@@ -33218,12 +33218,17 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
           line++;
         }
       }
-      for(const sample of block.options.samples){
+      const specimens=block.options.samples;
+      function heading(sample){
         if(line)line+=0.35;
         if(sample.before)add('Prije prijema',0,width);
         if(sample.before || sample.heading || block.options.samples.some(s=>s.before)){
           add(block.options.samples.some(s=>s.before)?sample.stamp:sample.heading,0,width);
         }
+      }
+      for(const sample of specimens){
+        if(!sample.boxes.some((box,i)=>i!==2 && box))continue;
+        heading(sample);
         const groups=sample.boxes.map(box=>box?box.split('\n'):[]);
         const right=groups[1].concat(groups[3]);
         const split=Math.max(0,...groups[0].map(span))+8;
@@ -33234,13 +33239,15 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         if(paired)line=top;
         for(const index of [1,3])groups[index].forEach(value=>add(value,paired?split:0,paired?width-split:width,index));
         line=Math.max(line,bottom);
-        if(groups[2].length){
-          if(groups[0].length||right.length)line++;
-          add(formatUrineLabTextForList(sample.boxes[2]),0,width,2);
-        }
+      }
+      // Keep timed urine specimens identifiable when separated from blood.
+      const urineStart=rows.length;
+      for(const sample of specimens.filter(s=>s.boxes[2])){
+        heading(sample);
+        add(formatUrineLabTextForList(sample.boxes[2]),0,width,2);
       }
       const height=line*field.lineHeight+4;
-      return {...block,field,rows,size,height,contentHeight:height-4,width:field.width,inkWidth,lines:rows.map(r=>r.part)};
+      return {...block,field,rows,urineStart,size,height,contentHeight:height-4,width:field.width,inkWidth,lines:rows.map(r=>r.part)};
     }
     function measured(block,size) {
       const field={...block.base,fontSize:size*PX_PER_PT,lineHeight:size*PX_PER_PT*(block.leading||1.2)};
@@ -33258,6 +33265,11 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     function blockBounds(page,block){
       const bounds={left:MARGIN,top:MARGIN,right:PAGE.widthPx-MARGIN,bottom:PAGE.heightPx-MARGIN};
       if(!page.scannedForm)return bounds;
+      if(block.options.hemoculture || block.options.urineCulture){
+        bounds.top=SCANNED_FORM.newY[5]+4;
+        bounds.bottom=SCANNED_FORM.clinicalBottom-2;
+        return bounds;
+      }
       if(block.key==='datedLab'){
         bounds.left=block.base.x;bounds.right=block.base.x+block.base.width;
         bounds.top=SCANNED_FORM.newY[5]+4;bounds.bottom=SCANNED_FORM.clinicalBottom-2;
@@ -33333,8 +33345,9 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       const labKeys=new Set(['datedLab','labBox1Days','labBox2Days','labBox3Days','labBox4Days']);
       // Reserve the complete laboratory column before placing radiology.
       const order=({key,options})=>{
+        if(options.hemoculture)return 0.25;
         if(key==='datedLab')return 0.5;
-        if(options.urineCulture)return 5;
+        if(options.urineCulture)return 0.75;
         if(options.afterUrine)return 6;
         if(key==='labBox3Days')return 4;
         if(key==='radiologyDays')return 7;
@@ -33357,13 +33370,41 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         const culture=original.options.urineCulture;
         const urineBlock=original.key==='labBox3Days';
         const ohbp=original.key==='ohbpTherapyBox';
-        if(page.scannedForm && (urineBlock || culture)){
-          const day=culture?original.options.dayIndex:original.base.blockIndex;
+        const anchored=original.options.hemoculture || culture || original.key==='datedLab';
+        if(page.scannedForm && anchored){
+          const day=original.key==='datedLab'?original.base.blockIndex:original.options.dayIndex;
+          const hk=occupied.find(b=>b.options.hemoculture && b.options.dayIndex===day);
+          const lab=blocks.find(b=>b.key==='datedLab' && b.base.blockIndex===day);
+          const uk=blocks.find(b=>b.options.urineCulture && b.options.dayIndex===day);
+          const vital=blocks.find(b=>b.key==='vitalSignsDays' && b.base.blockIndex===day);
+          const top=Math.max(SCANNED_FORM.newY[5]+6,Math.ceil(therapyBottom+GAP),
+            hk?hk.field.y+hk.height+GAP:0);
+          const lineHeight=vital?.field.lineHeight || uk?.field.lineHeight || original.field.lineHeight;
+          const bottom=(vital?.field.y ?? SCANNED_FORM.clinicalBottom+4)-lineHeight;
+          const field={...original.field,x:lab?.field.x ?? original.field.x,y:top};
+          original={...original,field};
+          if(culture){
+            const floor=lab?lab.field.y+lab.height+GAP:top;
+            field.y=Math.max(floor,bottom-original.height);
+          }else if(original.key==='datedLab' && original.urineStart<original.rows.length){
+            // Reserve culture space first. In tight columns use only the free gap.
+            const end=bottom-(uk?uk.height+GAP:0);
+            const extra=Math.max(0,end-top-original.height);
+            if(!original.urineStart)field.y+=extra;
+            else{
+              original.rows=original.rows.map((row,i)=>i<original.urineStart?row:
+                {...row,line:row.line+extra/field.lineHeight});
+              original.height+=extra;
+              original.contentHeight+=extra;
+            }
+          }
+        }
+        if(page.scannedForm && urineBlock){
+          const day=original.base.blockIndex;
           const sameDay=labColumns.filter(b=>b.base.blockIndex===day);
-          const urine=culture && occupied.find(b=>b.key==='labBox3Days' && b.base.blockIndex===day);
           const dated=sameDay.find(b=>b.key==='datedLab');
-          const x=dated?dated.field.x:urine?urine.field.x:original.field.x;
-          const y=dated?dated.field.y+dated.height+GAP:urine ? urine.field.y+urine.height+GAP :
+          const x=dated?dated.field.x:original.field.x;
+          const y=dated?dated.field.y+dated.height+GAP:
             sameDay.length ? Math.max(...sameDay.map(b=>b.field.y+b.height))+original.field.lineHeight :
             Math.max(SCANNED_FORM.newY[5]+5,therapyBottom+GAP);
           original={...original,field:{...original.field,x,y:Math.ceil(y)}};
@@ -33386,7 +33427,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         const belowGrid=original.options.afterUrine && original.field.y+original.height>SCANNED_FORM.clinicalBottom;
         let replacement=!besideLabs && !belowGrid && fits(original)?original:null;
         // Never displace a prescribed therapy to accommodate another block.
-        if(!replacement && original.key!=='datedLab' && original.key!=='therapy' && !ohbp && (share || besideLabs)){
+        if(!replacement && !anchored && original.key!=='therapy' && !ohbp && (share || besideLabs)){
           const ys=[original.field.y,...occupied.map(b=>Math.ceil(b.field.y+b.height+GAP))]
             .filter(y=>y>=original.field.y && y<PAGE.heightPx-MARGIN);
           if(original.options.afterUrine && !culture){
@@ -33536,6 +33577,13 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       drawTextBox=(ctx,text,field,options={})=>{
         if(!field || field.visible===false || !String(text||'').trim())return;
         const key=options.blockKey||field.blockKey||'unclassified';
+        if(options.hemoculture || options.urineCulture){
+          const cell=mapScannedField(tagged[layoutKey].dates[options.dayIndex]);
+          const base={...scannedCaptureField(field,key,tagged[layoutKey]),x:cell.x,width:cell.width,blockIndex:options.dayIndex};
+          source.push({id:pageNumber+':microbiology:'+options.dayIndex+':'+(options.hemoculture?'hk':'uk'),
+            key,text:String(text),base,options:{...options,noWrap:false},defaultSize:Math.max(MIN,Math.round(field.fontSize/PX_PER_PT*2)/2)});
+          return;
+        }
         source.push({id:`${pageNumber}:${key}:${field.blockIndex||0}:${source.filter(b=>b.key===key).length}`,key,text:String(text),base:scannedCaptureField(field,key,tagged[layoutKey]),options:{...options,noWrap:false},defaultSize:Math.max(MIN,Math.round(field.fontSize/PX_PER_PT*2)/2)});
       };
       try{baseRender(background,layoutKey,model,pageNumber,{showLabs:false,showLabHighlights:true,showAdminPlaceholders:false});}
