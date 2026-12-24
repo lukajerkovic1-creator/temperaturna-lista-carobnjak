@@ -33231,13 +33231,38 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         heading(sample);
         const groups=sample.boxes.map(box=>box?box.split('\n'):[]);
         const right=groups[1].concat(groups[3]);
-        const split=Math.max(0,...groups[0].map(span))+8;
+        // Fit each specimen independently. Keep names and numeric values intact.
+        const gap=8, available=Math.floor(width-gap);
+        const left=groups[0];
+        let split=0,bestHeight=left.length+right.length,bestLines=Infinity;
+        if(left.length && right.length && available>0){
+          const minWidth=values=>Math.max(...values.flatMap(v=>v.split(/\s+/).map(span)));
+          const low=minWidth(left),high=available-minWidth(right);
+          // A wrap can be avoided at the measured width of a complete result.
+          const candidates=new Set([Math.max(...left.map(span)),low,high,...left.map(span),...right.map(v=>available-span(v))]);
+          const count=(values,w)=>values.reduce((n,v)=>n+(span(v)<=w?1:wrapTextPreserveBreaks(measure,v,w).length),0);
+          for(const w of candidates){
+            if(w<low || w>high || w<=0 || w>=available)continue;
+            const a=count(left,w);
+            // Below the last left-hand row the right side may use the full day.
+            let b=0;
+            for(const value of right)b+=count([value],b<a?available-w:width);
+            const height=Math.max(a,b);
+            if(height<bestHeight || (split && height===bestHeight && a+b<bestLines)){
+              split=w+gap;
+              bestHeight=height;
+              bestLines=a+b;
+            }
+          }
+        }
         const top=line;
-        const paired=groups[0].length && right.length && split+Math.max(...right.map(span))<=width;
-        groups[0].forEach(value=>add(value,0,width,0));
+        left.forEach(value=>add(value,0,split?split-gap:width,0));
         const bottom=line;
-        if(paired)line=top;
-        for(const index of [1,3])groups[index].forEach(value=>add(value,paired?split:0,paired?width-split:width,index));
+        if(split)line=top;
+        for(const index of [1,3])groups[index].forEach(value=>{
+          const x=line<bottom?split:Math.min(split,Math.max(0,width-span(value)));
+          add(value,x,width-x,index);
+        });
         line=Math.max(line,bottom);
       }
       // Keep timed urine specimens identifiable when separated from blood.
