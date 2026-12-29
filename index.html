@@ -23491,6 +23491,17 @@ function normalizeOhbpFusedSectionLabels(value) {
       }
       const body=text.slice(m.index+m[0].length,hits[i+1]?.index??text.length).replace(/^[\s:;,–—-]+/,'').trim();
       if(!time && hits[i+1]?.[6] && /^(?:vrijeme(?: uzorkovanja)?\s*:?\s*|u\s*)?$/i.test(body))continue;
+      // Stari uvoz iz ambulantnog nalaza znao je dopisati datum RTG-a
+      // iza zadnje vrijednosti u istom retku. Ne mijenjaj spremljeni tekst.
+      const prior=samples[samples.length-1];
+      if(i===1 && hits.length===2 && prior?.iso===iso && !prior.time && !time &&
+          !issues.length && !text.slice(m.index+m[0].length).trim() &&
+          !/[\r\n]/.test(text.slice(hits[0].index+hits[0][0].length,m.index).trimStart()) &&
+          /(?:\d|mmol\/L|µmol\/L|mg\/L|ng\/L|g\/L|U\/L|kPa|%)[ \t]+$/i.test(text.slice(0,m.index)) &&
+          prior.boxes.filter(Boolean).length>=2){
+        result.note='Ponovljeni datum '+formatIsoDateToCroatian(iso)+' na kraju retka nema rezultata. Prikazano je jedno uzorkovanje. Provjerite izvorni tekst.';
+        continue;
+      }
       const boxes=formatLabFindings(body);
       const date=formatIsoDateToCroatian(iso);
       const stamp=date+(time?' '+time:'');
@@ -32054,6 +32065,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         hint.append(' ',confirm);
       }
     }
+    if(timeline.note)parent.append(wizardElement('p',{},timeline.note));
     for(const issue of new Set(timeline.issues))parent.append(wizardElement('p',{},issue));
     for(const sample of timeline.samples){
       parent.append(wizardElement('strong',{},sample.stamp+(sample.before?' — prije prijema':'')+' · '+sample.page+'. str.'),
@@ -33056,7 +33068,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     try { const saved=JSON.parse(localStorage.getItem(STORE)||'{}');
       for(const [key,size] of Object.entries(saved)) if(/^[a-zA-Z0-9]+$/.test(key) && Number.isFinite(size) && size>=MIN && size<=MAX) preferences[key]=size;
     } catch(error) { /* Malformed or unavailable storage must not prevent clinical entry. */ }
-    let labIssues=[],expectedLabs=[],courseIssue="";
+    let labNote="",labIssues=[],expectedLabs=[],courseIssue="";
     let cacheKey='', documents=[], selected=null, noticeText='', blockEdits={};
     const measure=document.createElement('canvas').getContext('2d');
     const nativeDraw=originalClinicalDraw;
@@ -33691,6 +33703,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         const courses=(data.antimicrobialCourses||[]).map(c=>({...c,...courseDay(c,data.admissionDate)}));
         courseIssue=courses.find(c=>c.error)?.error||'';
         labIssues=model.timeline.issues;
+        labNote=model.timeline.note||'';
         expectedLabs=model.timeline.samples;
         documents=[];
         const pair=state.previewPagePairStart,index=state.previewListIndex;
@@ -33751,6 +33764,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       if(courseIssue){notice.textContent='Ispis zaustavljen. Antimikrobna terapija — '+courseIssue;return;}
       if(labIssues.length){notice.textContent='Ispis zaustavljen. Laboratorij — '+labIssues[0];return;}
       notice.textContent=problems.length?'Ispis je zaustavljen: za označene blokove nema dovoljno slobodnog prostora bez preklapanja. Tekst ne stane uz dopuštene veličine slova. Provjerite označeni sadržaj. '+[...new Set(problems)].join(', '):reduced.length?'Automatski prilagođena veličina slova — '+[...new Set(reduced)].join(', ')+'.':message || (moved.length?'Blokovi su pomaknuti radi izbjegavanja preklapanja: '+moved.join(', ')+'. Tekst je automatski prilagođen.':'Kliknite tekstualni blok za uređivanje teksta i fonta.');
+      if(labNote && !problems.length)notice.textContent=labNote+' '+notice.textContent;
     }
     function paint(canvas,page,suppress=false,showLabHighlights=false,forPrint=false) {
       canvas.dataset.measuredPage=String(page.number);

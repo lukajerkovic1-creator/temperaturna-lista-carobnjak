@@ -30,4 +30,14 @@ assert.equal(pair.samples[1].time,'16:00');
 assert.ok(parse(line+'\n29.12.').issues.length);
 assert.ok(parse('28.12. CRP 12, CRP 21').issues.length);
 assert.equal(parse('28.12.2026. 10:15 Lkc 6.7 [1e9]/L, SEGm 60 rel %, LIMFOm 40 rel %').samples[0].boxes[0],'L 6.7\nneu 60\nly 40');
+// A legacy saved labRaw bypasses the pasted-report extractor.
+const saved=line+', TCO2 19 mmol/L';
+const restored=parse(saved+' 28.12.');
+assert.ok(restored.note);
+assert.equal(restored.issues.length,0);
+assert.deepEqual(restored.samples,parse(saved).samples);
+for(const suffix of [' 29.12.', '\n28.12.', ' 28.12. 11:00', ' 28.12. CRP -', ' 28.12. nepoznato']){
+  assert.ok(parse(saved+suffix).issues.length,suffix);
+}
+assert.equal(parse(saved+' 28.12. CRP 24').samples.length,2);
 console.log('Lab regression checks passed');
