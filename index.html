@@ -23518,7 +23518,8 @@ function normalizeOhbpFusedSectionLabels(value) {
         issues.push(stamp+' je izvan razdoblja liste. Provjerite godinu ili proširite razdoblje.');continue;
       }
       result.requiredPages=Math.max(result.requiredPages,2*Math.ceil(page/2));
-      samples.push({iso,time,stamp,boxes,raw:body,before,page,day:before?getMondayIndex(admission):offset%7});
+      const rawStart=raw.length-raw.trimStart().length+text.indexOf(body,m.index+m[0].length);
+      samples.push({iso,time,stamp,boxes,raw:body,rawStart,before,page,day:before?getMondayIndex(admission):offset%7});
     }
     // A date alone does not identify a specimen. Keep source order on
     // partially timed days and distinguish even identical clock readings.
@@ -32765,6 +32766,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     function applyZoom(){const canvas=previewStage.querySelector('canvas');if(!canvas)return;previewStage.classList.toggle('is-zoomed',zoom>0);canvas.style.setProperty('--review-width',(1123*zoom/100)+'px');}
     zoomSelect.onchange=()=>{zoom=Number(zoomSelect.value);applyZoom();previewStage.scrollTop=previewStage.scrollLeft=0;};
     const previousRefresh=refreshScreenPreview;refreshScreenPreview=function(){previousRefresh();applyZoom();};
+    els.labRaw.addEventListener('labReviewEdit',review);
     const previousGo=wizardGo;wizardGo=function(step){previousGo(step);if(wizard.step===7)review();updateSourceActions();};
     const source=document.getElementById('wizardSource');
     function updateSourceActions(){if(wizard.step===0)document.getElementById('wizardNext').textContent=source.value.trim()?'Obradi nalaz i nastavi':'Ručni unos';}
@@ -33996,17 +33998,71 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       close.onclick=()=>dialog.close();
       bar.append(wizardElement('strong',{id:'labResultsTitle'},'Laboratorijski nalazi'),close);
       dialog.append(bar);
-      for(const sample of block.options.samples){
+      const original=els.labRaw.value;
+      let current=original;
+      const fields=[];
+      const undo=wizardElement('button',{type:'button'},'Poništi izmjene');
+      undo.disabled=true;
+      bar.insertBefore(undo,close);
+      bar.style.flexWrap='wrap';
+      bar.style.gap='8px';
+      bar.style.zIndex='1';
+      const status=wizardElement('div',{role:'status'},'Izmjene se odmah prenose u obrazac Laboratorij i na listu.');
+      status.style.cssText='flex-basis:100%;font:15px/1.4 Arial,sans-serif';
+      bar.append(status);
+      // Use original offsets, even when timestamps repeat or samples were sorted.
+      const samples=block.options.samples;
+      const aligned=samples.every(s=>Number.isInteger(s.rawStart) &&
+        original.slice(s.rawStart,s.rawStart+s.raw.length)===s.raw);
+      const entries=aligned?samples:[{stamp:'Izvorni laboratorijski obrazac (svi datumi)',raw:original,rawStart:0}];
+      function resize(field){
+        field.style.height='auto';
+        field.style.height=(field.scrollHeight+4)+'px';
+      }
+      function sync(){
+        if(els.labRaw.value!==current){
+          status.textContent='Obrazac je promijenjen. Ponovno otvorite nalaze.';
+          status.style.color='#9b2518';
+          fields.forEach(f=>f.input.readOnly=true);
+          undo.disabled=true;
+          return;
+        }
+        let next=original;
+        for(const {sample,input} of fields){
+          const start=sample.rawStart;
+          next=next.slice(0,start)+input.value+next.slice(start+sample.raw.length);
+        }
+        if(next===current)return;
+        current=next;
+        undo.disabled=current===original;
+        els.labRaw.value=current;
+        els.labRaw.dispatchEvent(new Event('input',{bubbles:true}));
+        els.labRaw.dispatchEvent(new Event('labReviewEdit'));
+        refreshScreenPreview();
+        const issue=labIssues[0] || (current.length>12000?'Unos prelazi 12 000 znakova.':'');
+        status.style.color=issue?'#9b2518':'#14604a';
+        status.textContent=issue || (undo.disabled?'Vraćeni su izvorni nalazi.':'Obrazac i pregled su ažurirani.');
+      }
+      for(const sample of entries){
         const section=wizardElement('section');
-        section.style.cssText='padding:16px 22px;border-bottom:1px solid #d5e1e9;font:17px/1.55 Arial,sans-serif';
-        const raw=wizardElement('div',{},sample.raw||sample.boxes.filter(Boolean).join('\n'));
-        raw.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px';
+        section.style.cssText='padding:14px 22px;border-bottom:1px solid #d5e1e9;font:17px/1.55 Arial,sans-serif';
+        const raw=wizardElement('textarea',{'aria-label':sample.stamp,spellcheck:'false',rows:'1'});
+        raw.value=sample.raw;
+        raw.style.cssText='display:block;width:100%;box-sizing:border-box;font:inherit;color:inherit;background:#f8fbfd;border:1px solid #96b1c2;border-radius:6px;padding:8px;margin-top:6px;resize:vertical;min-height:48px;max-height:52vh';
+        fields.push({sample,input:raw});
+        raw.oninput=()=>{resize(raw);sync();};
         section.append(wizardElement('strong',{},sample.stamp),raw);
         dialog.append(section);
       }
+      fields.sort((a,b)=>b.sample.rawStart-a.sample.rawStart);
+      undo.onclick=()=>{
+        for(const {sample,input} of fields){input.value=sample.raw;resize(input);}
+        sync();
+      };
       dialog.onclose=()=>dialog.remove();
       (fullscreenDialog.open?fullscreenDialog:document.body).append(dialog);
       dialog.showModal();
+      fields.forEach(f=>resize(f.input));
     }
     function show(block){
       if(block.options.samples){showLabResults(block);return;}
