@@ -20108,6 +20108,9 @@ function normalizeOhbpFusedSectionLabels(value) {
   ]);
 
   const LAB_SECTION_END_PATTERNS = Object.freeze([
+    // Datum ispred druge pretrage pripada toj pretrazi. Granicu postavi
+    // prije datuma i za nalaze bez naslova, prije izdvajanja uzorkovanja.
+    /(?:^|\s)(?:\d{1,2}\.\s*\d{1,2}\.(?:\s*\d{4}\.?)?|\d{4}-\d{2}-\d{2})(?:[ \t,T]*(?:u\s+)?\d{1,2}:\d{2}(?::\d{2})?)?\s*[:–—-]?\s*(?=(?:RTG|EKG|UZV|CT|MSCT|MR|MRI)\b)/i,
     /(?:^|\n|\s)-{5,}(?=\s|\n|$)/i,
     /\bkontrolni\s+nalaz\s*:/i,
     // RTG opisi u OHBP nalazima često počinju bez jasnog naslova "RTG:".
@@ -23028,6 +23031,7 @@ function normalizeOhbpFusedSectionLabels(value) {
       'LIMFO rel %', 'LYMFO rel %', 'LYM rel %', 'LY rel %', 'LIMFO%', 'LYMFO%', 'LYM%', 'LY%', 'LIMFO %', 'LYMFO %', 'LYM %', 'LY %',
       'MONO rel %', 'MONO%', 'MONO %', 'EO rel %', 'EO%', 'EO %', 'BAZO rel %', 'BASO rel %', 'BAZO%', 'BASO%', 'BAZO %', 'BASO %',
       'NEUTRO', 'NEUT', 'NEU', 'NEUm', 'SEGm', 'NESEGm', 'LIMFO', 'LYMFO', 'LYM', 'LY', 'LIMFOm', 'MONO', 'MONOm', 'EO', 'EOm', 'BAZO', 'BASO', 'BAZOm', 'BASOm', 'METAm',
+      'seg', 'neseg', 'mo', 'ba', 'metamijelociti',
       'CRP', 'Trc', 'GUK', 'AST', 'ALT', 'ALP', 'GGT', 'LDH', 'LD', 'RVM',
       'PCT', 'Lkc', 'Erc', 'Hb', 'SE', 'Na', 'Cl', 'CK', 'AP', 'PV', 'pH', 'L', 'E', 'K'
     ];
@@ -23057,6 +23061,8 @@ function normalizeOhbpFusedSectionLabels(value) {
       const valueStart = hasUrineHeader
         ? labelRegex.lastIndex + text.slice(labelRegex.lastIndex).match(/^\s*[:=]?\s*/)[0].length
         : labelRegex.lastIndex;
+      if (['seg','neseg','mo','ba','metamijelociti'].includes(key) &&
+          !startsWithImmediateNumericLabValue(text.slice(valueStart))) continue;
       if (key === 'urin') {
         section = 'urine';
       } else if (/^sediment\s+urina$/.test(key) || (section && /^(sediment|sed)$/.test(key))) {
@@ -23543,10 +23549,13 @@ function normalizeOhbpFusedSectionLabels(value) {
       { output: 'Trc', labels: ['Trc'] },
       { output: 'L', labels: ['Lkc', 'L'] },
       { output: 'neu', labels: ['NEUTRO rel %', 'NEUT rel %', 'NEU rel %', 'NEUTRO%', 'NEUT%', 'NEU%', 'NEUTRO %', 'NEUT %', 'NEU %', 'NEUTRO', 'NEUT', 'NEU', 'NEUm', 'SEGm'], preferRelativeDifferential: true },
+      { output: 'seg', labels: ['seg'], preferRelativeDifferential: true },
+      { output: 'neseg', labels: ['neseg'], preferRelativeDifferential: true },
+      { output: 'meta', labels: ['metamijelociti'], preferRelativeDifferential: true },
       { output: 'ly', labels: ['LIMFO rel %', 'LYMFO rel %', 'LYM rel %', 'LY rel %', 'LIMFO%', 'LYMFO%', 'LYM%', 'LY%', 'LIMFO %', 'LYMFO %', 'LYM %', 'LY %', 'LIMFO', 'LYMFO', 'LYM', 'LY', 'LIMFOm'], preferRelativeDifferential: true },
-      { output: 'mo', labels: ['MONO rel %', 'MONO%', 'MONO %', 'MONO', 'MONOm'], preferRelativeDifferential: true },
+      { output: 'mo', labels: ['MONO rel %', 'MONO%', 'MONO %', 'MONO', 'MONOm', 'mo'], preferRelativeDifferential: true },
       { output: 'eo', labels: ['EO rel %', 'EO%', 'EO %', 'EO', 'EOm'], preferRelativeDifferential: true },
-      { output: 'ba', labels: ['BAZO rel %', 'BASO rel %', 'BAZO%', 'BASO%', 'BAZO %', 'BASO %', 'BAZO', 'BASO', 'BAZOm', 'BASOm'], preferRelativeDifferential: true }
+      { output: 'ba', labels: ['BAZO rel %', 'BASO rel %', 'BAZO%', 'BASO%', 'BAZO %', 'BASO %', 'BAZO', 'BASO', 'BAZOm', 'BASOm', 'ba'], preferRelativeDifferential: true }
     ], duplicateWarnings);
 
     const labBox2 = buildLabLines(bloodItems, [
