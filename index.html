@@ -23518,7 +23518,7 @@ function normalizeOhbpFusedSectionLabels(value) {
         issues.push(stamp+' je izvan razdoblja liste. Provjerite godinu ili proširite razdoblje.');continue;
       }
       result.requiredPages=Math.max(result.requiredPages,2*Math.ceil(page/2));
-      samples.push({iso,time,stamp,boxes,before,page,day:before?getMondayIndex(admission):offset%7});
+      samples.push({iso,time,stamp,boxes,raw:body,before,page,day:before?getMondayIndex(admission):offset%7});
     }
     // A date alone does not identify a specimen. Keep source order on
     // partially timed days and distinguish even identical clock readings.
@@ -33316,8 +33316,19 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         const gasStart=groups[3].findIndex(v=>/^ABS\b/.test(v));
         if(gasStart>=0)gases.push({sample,values:groups[3].splice(gasStart)});
         if(!groups[0].length && !groups[1].length && !groups[3].length)continue;
-        heading(sample);
         const right=groups[1].concat(groups[3]);
+        // A later CBC can use the unused part of the first column.
+        if(!right.length && secondX && leftEnd<rightEnd &&
+           !findingDate(sample.iso,findingColumn(block.columns,field.x)) &&
+           groups[0].every(v=>span(v)<=secondX-8)){
+          line=leftEnd;
+          heading(sample);
+          groups[0].forEach(value=>add(value,0,secondX-8,0));
+          leftEnd=line;
+          line=Math.max(line,rightEnd);
+          continue;
+        }
+        heading(sample);
         // Fit each specimen independently. Keep names and numeric values intact.
         const gap=8, available=Math.floor(width-gap);
         const left=groups[0];
@@ -33357,7 +33368,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       }
       // Place ABS under biochemistry. Wide results can extend left only
       // below the last blood-count row, never into another day's column.
-      for(const {sample,values} of gases){
+      for(const {sample,values} of block.detachGas?[]:gases){
         const x=Math.min(secondX,Math.max(0,width-Math.max(...values.map(span))));
         const label=findingDate(sample.iso,findingColumn(block.columns,field.x));
         if(!label && secondX && x===secondX)line=rightEnd;
@@ -33373,7 +33384,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         add(formatUrineLabTextForList(sample.boxes[2]),0,width,2);
       }
       const height=line*field.lineHeight+4;
-      return {...block,field,rows,urineStart,size,height,contentHeight:height-4,width:field.width,inkWidth,lines:rows.map(r=>r.part)};
+      return {...block,field,rows,gases,urineStart,size,height,contentHeight:height-4,width:field.width,inkWidth,lines:rows.map(r=>r.part)};
     }
     function measured(block,size) {
       const field={...block.base,fontSize:size*PX_PER_PT,lineHeight:size*PX_PER_PT*(block.leading||1.2)};
@@ -33614,6 +33625,43 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         blocks[index]=replacement||original;
         occupied.push(blocks[index]);
         if(original.key==='therapy')therapyBottom=Math.max(therapyBottom,blocks[index].field.y+blocks[index].height);
+      }
+      // Try the neighbouring space only after radiology and other days
+      // have their final rectangles. Commit both pieces or neither.
+      for(const [index,lab] of blocks.entries()){
+        if(lab.key!=='datedLab'||!lab.gases.length)continue;
+        const limit=blockBounds(page,lab).bottom;
+        const day=lab.base.blockIndex;
+        const next=blocks.filter(b=>b.options.urineCulture && b.options.dayIndex===day ||
+          b.key==='vitalSignsDays' && b.base.blockIndex===day);
+        const end=Math.min(limit,...next.map(b=>b.field.y-GAP));
+        if(lab.field.y+lab.height<=end)continue;
+        const main=measureSpecimens({...lab,detachGas:true}, {...lab.field}, lab.size);
+        if(!main.rows.length || main.field.y+main.height>end)continue;
+        const free=end-main.field.y-main.height;
+        if(main.urineStart<main.rows.length && free>0){
+          for(const row of main.rows.slice(main.urineStart))row.line+=free/main.field.lineHeight;
+          main.height+=free;main.contentHeight+=free;
+        }
+        const rows=[];
+        for(const {sample,values} of lab.gases){
+          for(const part of [findingDate(sample.iso,''),...values])
+            rows.push({part,x:0,line:rows.length,highlight:isPathologicLabDisplayLine(part,3)});
+        }
+        const width=Math.ceil(Math.max(...rows.map(r=>measure.measureText(r.part).width)))+8;
+        const height=rows.length*lab.field.lineHeight+4;
+        const y=lab.field.y;
+        if(y+height>limit)continue;
+        for(const x of [Math.ceil(lab.field.x+lab.width+GAP),Math.floor(lab.field.x-width-GAP)]){
+          if(x<SCANNED_FORM.newX[1]+GAP || x+width>SCANNED_FORM.right-GAP)continue;
+          const area={x:x-GAP,y:y-GAP,width:width+2*GAP,height:height+2*GAP};
+          if(blocks.some(b=>b!==lab && rectsOverlap(area,{x:b.field.x,y:b.field.y,width:b.width,height:b.height})))continue;
+          const field={...lab.field,x,y,width,height};
+          blocks[index]=main;
+          blocks.push({...lab,id:lab.id+':abs',key:'absSide',field,base:field,width,height,
+            inkWidth:width,contentHeight:height-4,rows,lines:rows.map(r=>r.part)});
+          break;
+        }
       }
       const issues=new Set(), violations={};
       function violation(key,amount,...ids){if(amount>0){violations[key]=amount;ids.forEach(id=>issues.add(id));}}
@@ -33924,8 +33972,30 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     function position(){}
     function updateEditorFont(){editor.style.fontSize=Math.max(20,Number(input.value)*1.8)+'px';}
     let hospitalDayDraft=null;
+    function showLabResults(block){
+      const dialog=document.createElement('dialog');
+      dialog.setAttribute('aria-labelledby','labResultsTitle');
+      dialog.style.cssText='width:min(720px,92vw);max-height:80vh;padding:0;border:0;border-radius:14px;color:#153247;box-shadow:0 12px 55px #102f4655;background:white';
+      const bar=wizardElement('div');
+      bar.style.cssText='position:sticky;top:0;background:white;display:flex;align-items:center;justify-content:space-between;padding:16px 22px;border-bottom:1px solid #d5e1e9';
+      const close=wizardElement('button',{type:'button'},'Zatvori');
+      close.onclick=()=>dialog.close();
+      bar.append(wizardElement('strong',{id:'labResultsTitle'},'Laboratorijski nalazi'),close);
+      dialog.append(bar);
+      for(const sample of block.options.samples){
+        const section=wizardElement('section');
+        section.style.cssText='padding:16px 22px;border-bottom:1px solid #d5e1e9;font:17px/1.55 Arial,sans-serif';
+        const raw=wizardElement('div',{},sample.raw||sample.boxes.filter(Boolean).join('\n'));
+        raw.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px';
+        section.append(wizardElement('strong',{},sample.stamp),raw);
+        dialog.append(section);
+      }
+      dialog.onclose=()=>dialog.remove();
+      (fullscreenDialog.open?fullscreenDialog:document.body).append(dialog);
+      dialog.showModal();
+    }
     function show(block){
-      if(block.options.samples){wizardGo(4);els.labRaw.focus();return;}
+      if(block.options.samples){showLabResults(block);return;}
       const source=documents[screenPreviewIndex]?.source.find(item=>item.id===block.id);
       hospitalDayDraft=block.key==='hospitalDays'?{offset:Number(source.originalText)-normalizeHospitalDayStart(els.hospitalDayStart.value)}:null;
       feedback.textContent='';selected=block.id;
