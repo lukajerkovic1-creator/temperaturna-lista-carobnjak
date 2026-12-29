@@ -33311,8 +33311,22 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       // Partition only for drawing. Keep timestamps and source specimens intact.
       const gases=[];
       let secondX=0, leftEnd=0, rightEnd=0;
-      for(const sample of specimens){
-        const groups=sample.boxes.map(box=>box?box.split('\n'):[]);
+      // Place a separately reported PCT before the matching CRP only in the drawing.
+      const columns=specimens.map(s=>s.boxes.map(box=>box?box.split('\n'):[]));
+      for(const [i,s] of specimens.entries()){
+        const left=columns[i][0];
+        if(!left.some(v=>/^CRP\b/.test(v)))continue;
+        const matching=columns.map((_,j)=>j).filter(j=>
+          specimens[j].iso===s.iso && specimens[j].time===s.time);
+        if(matching.filter(j=>columns[j][0].some(v=>/^CRP\b/.test(v))).length!==1)continue;
+        const sources=matching.filter(j=>columns[j][0].some(v=>/^PCT\b/.test(v)));
+        if(sources.length!==1 || sources[0]===i)continue;
+        const from=columns[sources[0]][0];
+        if(from.length!==1)continue;
+        left.splice(left.findIndex(v=>/^CRP\b/.test(v)),0,from.shift());
+      }
+      for(const [i,sample] of specimens.entries()){
+        const groups=columns[i];
         const gasStart=groups[3].findIndex(v=>/^ABS\b/.test(v));
         if(gasStart>=0)gases.push({sample,values:groups[3].splice(gasStart)});
         if(!groups[0].length && !groups[1].length && !groups[3].length)continue;
