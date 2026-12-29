@@ -24097,7 +24097,7 @@ function normalizeOhbpFusedSectionLabels(value) {
       showOhbpTherapyOnList: !outpatient && defaultTrue(data.showOhbpTherapyOnList),
       showVitalSignsOnList: defaultTrue(data.showVitalSignsOnList),
       showFollowUpControlOnList: defaultTrue(data.showFollowUpControlOnList),
-      showLabsOnList: !outpatient && defaultTrue(data.showLabsOnList),
+      showLabsOnList: defaultTrue(data.showLabsOnList),
       showRadiologyOnList: !outpatient && defaultTrue(data.showRadiologyOnList)
     };
 
@@ -33668,9 +33668,12 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         }
         const width=Math.ceil(Math.max(...rows.map(r=>measure.measureText(r.part).width)))+8;
         const height=rows.length*lab.field.lineHeight+4;
-        const y=lab.field.y;
-        if(y+height>limit)continue;
-        for(const x of [Math.ceil(lab.field.x+lab.width+GAP),Math.floor(lab.field.x-width-GAP)]){
+        // If radiology occupies the top of a neighbouring column, try below it.
+        const sideTops=[lab.field.y,...new Set(blocks.filter(b=>b!==lab)
+          .map(b=>Math.ceil(b.field.y+b.height+GAP+1))
+          .filter(top=>top>lab.field.y && top+height<=limit).sort((a,b)=>a-b))];
+        sideSearch: for(const y of sideTops) for(const x of [Math.ceil(lab.field.x+lab.width+GAP),Math.floor(lab.field.x-width-GAP)]){
+          if(y+height>limit)break;
           if(x<SCANNED_FORM.newX[1]+GAP || x+width>SCANNED_FORM.right-GAP)continue;
           const area={x:x-GAP,y:y-GAP,width:width+2*GAP,height:height+2*GAP};
           if(blocks.some(b=>b!==lab && rectsOverlap(area,{x:b.field.x,y:b.field.y,width:b.width,height:b.height})))continue;
@@ -33678,7 +33681,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
           blocks[index]=main;
           blocks.push({...lab,id:lab.id+':abs',key:'absSide',field,base:field,width,height,
             inkWidth:width,contentHeight:height-4,rows,lines:rows.map(r=>r.part)});
-          break;
+          break sideSearch;
         }
       }
       const issues=new Set(), violations={};
