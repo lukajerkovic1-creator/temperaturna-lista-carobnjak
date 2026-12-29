@@ -23636,7 +23636,7 @@ function normalizeOhbpFusedSectionLabels(value) {
   // Match the start of the first printed glyph to the actual day grid.
   // Measurement is repeated whenever the collision solver changes X.
   function findingColumn(columns,x) {
-    return columns?.find(c=>x+5>=c.left && x+5<c.right)?.iso || '';
+    return columns?.find(c=>c.iso && x+5>=c.left && x+5<c.right)?.iso || '';
   }
 
   function findingDate(iso,column) {
