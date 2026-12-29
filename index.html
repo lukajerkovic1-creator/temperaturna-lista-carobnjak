@@ -23552,7 +23552,9 @@ function normalizeOhbpFusedSectionLabels(value) {
     const groups = new Map();
     const names = {ph:'pH',pco2:'pCO₂',po2:'pO₂',hco3:'HCO₃',ahco3:'HCO₃',sbe:'SBE',so2:'sO₂',tco2:'TCO₂'};
     let type = '', active = false;
-    const tokens = /\b(?:urin(?:a)?|sediment|mokraća)\b|\bABS\b(?:\s*[-:(]?\s*(arterijsk\w*|vensk\w*|kapilarn\w*|[avk]K)\b\)?)?|\(([avk])K\)|\b(pH|pCO2|pO2|a?HCO3|SBE|sO2|TCO2)\b\s*[:=]?\s*([<>≤≥]?[+\-−]?\d+(?:[.,]\d+)?)(?:[ \t]*(mmHg|kPa|mmol\/L|mEq\/L|%|1(?![\d.,]\d)\b|pH jedinica))?/gi;
+    // OHBP often starts urinalysis with physical properties, without a urine heading.
+    // End the gas panel before urine pH, preserving the marker for findUrineStartIndex.
+    const tokens = /\b(?:urin(?:a)?|sediment|mokraća|boja|izgled|RVM|nitriti|relativna\s+volumna\s+masa)\b|\bABS\b(?:\s*[-:(]?\s*(arterijsk\w*|vensk\w*|kapilarn\w*|[avk]K)\b\)?)?|\(([avk])K\)|\b(pH|pCO2|pO2|a?HCO3|SBE|sO2|TCO2)\b\s*[:=]?\s*([<>≤≥]?[+\-−]?\d+(?:[.,]\d+)?)(?:[ \t]*(mmHg|kPa|mmol\/L|mEq\/L|%|1(?![\d.,]\d)\b|pH jedinica))?/gi;
     const rest = String(raw || '').replace(/[₂₃]/g,c=>c==='₂'?'2':'3').replace(tokens,(all,header,marker,key,value,unit,offset,text)=>{
       if (!key) {
         if (/^ABS$/i.test(all) && !header && !/^\s*[:(–-]?\s*(?:pH|pCO2|pO2|a?HCO3|SBE|sO2|TCO2|\([avk]K\))/i.test(text.slice(offset+all.length))) return all;
