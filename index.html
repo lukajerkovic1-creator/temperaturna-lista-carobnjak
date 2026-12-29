@@ -24140,7 +24140,7 @@ function normalizeOhbpFusedSectionLabels(value) {
       if (paragraph.trim() === '') {
         lines.push('');
       } else {
-        const words = paragraph.split(/\s+/);
+        const words = paragraph.trim().split(/\s+/);
         let current = '';
         words.forEach((word) => {
           const candidate = current ? `${current} ${word}` : word;
