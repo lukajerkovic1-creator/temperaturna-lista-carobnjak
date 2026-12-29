@@ -23026,7 +23026,7 @@ function normalizeOhbpFusedSectionLabels(value) {
       'Specifična težina', 'Specifična gustoća', 'Urobilinogen',
       'Proteini', 'Nitriti', 'Glukoza', 'Ketoni', 'Uro', 'Boja', 'Izgled', 'Bakterije', 'Gljivice', 'Urin',
       'PROKAL', 'UREJA', 'KREA', 'TBIL', 'T-BIL', 'BIL',
-      'APTV R', 'APTV', 'APTT', 'aPTT', 'PV-INR', 'PV INR',
+      'APTV R', 'APTT R', 'APTV', 'APTT', 'aPTT', 'PV-INR', 'PV INR', 'INR',
       'NEUTRO rel %', 'NEUT rel %', 'NEU rel %', 'NEUTRO%', 'NEUT%', 'NEU%', 'NEUTRO %', 'NEUT %', 'NEU %',
       'LIMFO rel %', 'LYMFO rel %', 'LYM rel %', 'LY rel %', 'LIMFO%', 'LYMFO%', 'LYM%', 'LY%', 'LIMFO %', 'LYMFO %', 'LYM %', 'LY %',
       'MONO rel %', 'MONO%', 'MONO %', 'EO rel %', 'EO%', 'EO %', 'BAZO rel %', 'BASO rel %', 'BAZO%', 'BASO%', 'BAZO %', 'BASO %',
@@ -23247,6 +23247,7 @@ function normalizeOhbpFusedSectionLabels(value) {
         const labelRegex = new RegExp(`^(${labLabelToPattern(label)})(?=\\s|$)`, 'i');
         const labelMatch = source.match(labelRegex);
         if (!labelMatch) continue;
+        if (/^PV\s+INR\b/i.test(source) && /^PV$/i.test(labelMatch[0])) continue;
         if (/^(?:APTV|APTT|aPTT)\s+R\b/i.test(source) && /^(?:APTV|APTT|aPTT)$/i.test(labelMatch[0])) {
           continue;
         }
@@ -23544,10 +23545,47 @@ function normalizeOhbpFusedSectionLabels(value) {
     return result;
   }
 
+  // Extract blood gases before the urine parser sees pH. Never infer the
+  // specimen type from oxygen values, or a percentage from an unmarked unit.
+  function extractBloodGases(raw, warnings) {
+    const groups = new Map();
+    const names = {ph:'pH',pco2:'pCO₂',po2:'pO₂',hco3:'HCO₃',ahco3:'HCO₃',sbe:'SBE',so2:'sO₂',tco2:'TCO₂'};
+    let type = '', active = false;
+    const tokens = /\b(?:urin(?:a)?|sediment|mokraća)\b|\bABS\b(?:\s*[-:(]?\s*(arterijsk\w*|vensk\w*|kapilarn\w*|[avk]K)\b\)?)?|\(([avk])K\)|\b(pH|pCO2|pO2|a?HCO3|SBE|sO2|TCO2)\b\s*[:=]?\s*([<>≤≥]?[+\-−]?\d+(?:[.,]\d+)?)(?:[ \t]*(mmHg|kPa|mmol\/L|mEq\/L|%|1(?![\d.,]\d)\b|pH jedinica))?/gi;
+    const rest = String(raw || '').replace(/[₂₃]/g,c=>c==='₂'?'2':'3').replace(tokens,(all,header,marker,key,value,unit,offset,text)=>{
+      if (!key) {
+        if (/^ABS$/i.test(all) && !header && !/^\s*[:(–-]?\s*(?:pH|pCO2|pO2|a?HCO3|SBE|sO2|TCO2|\([avk]K\))/i.test(text.slice(offset+all.length))) return all;
+        active = !!marker || /^ABS\b/i.test(all);
+        type = (marker || header || '').slice(0,1).toLowerCase();
+        return active ? ' ' : all;
+      }
+      if (!active) return all;
+      const label = names[key.toLowerCase()];
+      let result = value.replace('.',',');
+      if (label==='sO₂' && unit==='1' && /^0(?:[.,]\d+)?$|^1(?:[.,]0+)?$/.test(value)) {
+        const digits = (value.replace(',','.').split('.')[1] || '').length;
+        result = (Number(value.replace(',','.'))*100).toFixed(Math.min(12,Math.max(0,digits-2))).replace('.',',')+' %';
+      } else if (unit==='%' || /^(kPa|mmHg)$/i.test(unit)) result+=' '+unit;
+      if (!groups.has(type)) groups.set(type,new Map());
+      const group = groups.get(type);
+      if (group.has(label) && group.get(label)!==result)
+        warnings.push({type:'duplicate-lab-value',output:label,values:[group.get(label),result],labels:[label,label]});
+      group.set(label,result);
+      return ' ';
+    });
+    const lines = [];
+    for (const [kind,values] of groups) {
+      lines.push(kind ? 'ABS ('+kind+'K)' : 'ABS');
+      for (const [name,value] of values) lines.push(name+' '+value);
+    }
+    return {rest,lines};
+  }
+
   function formatLabFindings(rawText) {
-    const items = splitLabItems(rawText);
-    const { bloodItems, urineItems, urineStart } = splitBloodAndUrineItems(items);
     const duplicateWarnings = [];
+    const gases = extractBloodGases(rawText, duplicateWarnings);
+    const items = splitLabItems(gases.rest);
+    const { bloodItems, urineItems, urineStart } = splitBloodAndUrineItems(items);
     const possibleUnmarkedUrineWarning = detectPossibleUnmarkedUrineSediment(items, urineStart);
     if (possibleUnmarkedUrineWarning) duplicateWarnings.push(possibleUnmarkedUrineWarning);
 
@@ -23559,9 +23597,9 @@ function normalizeOhbpFusedSectionLabels(value) {
       { output: 'Hb', labels: ['Hb'] },
       { output: 'Trc', labels: ['Trc'] },
       { output: 'L', labels: ['Lkc', 'L'] },
-      { output: 'neu', labels: ['NEUTRO rel %', 'NEUT rel %', 'NEU rel %', 'NEUTRO%', 'NEUT%', 'NEU%', 'NEUTRO %', 'NEUT %', 'NEU %', 'NEUTRO', 'NEUT', 'NEU', 'NEUm', 'SEGm'], preferRelativeDifferential: true },
-      { output: 'seg', labels: ['seg'], preferRelativeDifferential: true },
-      { output: 'neseg', labels: ['neseg'], preferRelativeDifferential: true },
+      { output: 'neu', labels: ['NEUTRO rel %', 'NEUT rel %', 'NEU rel %', 'NEUTRO%', 'NEUT%', 'NEU%', 'NEUTRO %', 'NEUT %', 'NEU %', 'NEUTRO', 'NEUT', 'NEU', 'NEUm'], preferRelativeDifferential: true },
+      { output: 'seg', labels: ['seg', 'SEGm'], preferRelativeDifferential: true },
+      { output: 'neseg', labels: ['neseg', 'NESEGm'], preferRelativeDifferential: true },
       { output: 'meta', labels: ['metamijelociti'], preferRelativeDifferential: true },
       { output: 'ly', labels: ['LIMFO rel %', 'LYMFO rel %', 'LYM rel %', 'LY rel %', 'LIMFO%', 'LYMFO%', 'LYM%', 'LY%', 'LIMFO %', 'LYMFO %', 'LYM %', 'LY %', 'LIMFO', 'LYMFO', 'LYM', 'LY', 'LIMFOm'], preferRelativeDifferential: true },
       { output: 'mo', labels: ['MONO rel %', 'MONO%', 'MONO %', 'MONO', 'MONOm', 'mo'], preferRelativeDifferential: true },
@@ -23587,8 +23625,10 @@ function normalizeOhbpFusedSectionLabels(value) {
     ], duplicateWarnings);
 
     const labBox4 = buildLabLines(items, [
-      { output: 'PV', labels: ['PV', 'PV-INR', 'PV INR', 'Protrombinsko vrijeme'] },
+      { output: 'PV', labels: ['PV', 'Protrombinsko vrijeme'] },
+      { output: 'INR', labels: ['PV-INR', 'PV INR', 'INR'] },
       { output: 'APTV', labels: ['APTV', 'APTT', 'aPTT'] },
+      { output: 'APTV R', labels: ['APTV R', 'APTT R'] },
       { output: 'fibrinogen', labels: ['Fibrinogen', 'Fib', 'FIB'] },
       { output: 'D-dimeri', labels: ['D-dimeri', 'D dimeri', 'D-Dimeri', 'D-dimer', 'D dimer'] }
     ], duplicateWarnings);
@@ -23628,7 +23668,7 @@ function normalizeOhbpFusedSectionLabels(value) {
       legacyLabBox3 = urineParts.join(', ');
     }
 
-    const labBoxes = [labBox1, labBox2, labBox3, labBox4];
+    const labBoxes = [labBox1, labBox2, labBox3, [labBox4, ...gases.lines].filter(Boolean).join('\n')];
     labBoxes.warnings = duplicateWarnings;
     return labBoxes;
   }
