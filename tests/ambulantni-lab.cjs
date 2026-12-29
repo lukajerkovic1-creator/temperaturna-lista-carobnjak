@@ -40,4 +40,27 @@ for(const suffix of [' 29.12.', '\n28.12.', ' 28.12. 11:00', ' 28.12. CRP -', ' 
   assert.ok(parse(saved+suffix).issues.length,suffix);
 }
 assert.equal(parse(saved+' 28.12. CRP 24').samples.length,2);
-console.log('Lab regression checks passed');
+// Exercise the same measurement path as print and preview, including reflow.
+const vm=require('node:vm');
+const measureCode=section('    function measureSpecimens(','    function horizontal(');
+const metrics={width:10,actualBoundingBoxLeft:0,actualBoundingBoxRight:10,actualBoundingBoxAscent:8,actualBoundingBoxDescent:2};
+const layout=vm.runInNewContext(code+'\n'+measureCode+'\nmeasured',{
+  PX_PER_PT:1,measure:{measureText:()=>metrics},inlineLabKeys:new Set(),
+  getTextBoxLines:(_,text)=>text.split('\n'),wrapTextPreserveBreaks:(_,text)=>[text],
+  formatUrineLabTextForList:v=>v,isPathologicLabDisplayLine:()=>false
+});
+const columns=[{left:100,right:300,iso:'2026-12-28'},{left:300,right:500,iso:'2026-12-29'}];
+const render=(x,options={},text='')=>layout({key:options.samples?'datedLab':'radiologyDays',
+  columns,base:{x,width:180},options,text},10).lines.join('\n');
+const specimen=parse('28.12.2026. 21:21 CRP 12, urin: prot 2');
+assert.equal(render(108,specimen),'CRP 12\nurin: prot 2');
+assert.equal(render(308,specimen),'28.12.\nCRP 12\n28.12.\nurin: prot 2');
+assert.equal(render(108,pair),'CRP 11\nL 4\nCRP 16\nL 6');
+assert.equal(specimen.samples[0].time,'21:21');
+const rtg='28.12.2026. 21:24\nRTG pluća: usporedba s 10.11.2026.';
+assert.equal(render(108,{},rtg),'RTG pluća: usporedba s 10.11.2026.');
+assert.equal(render(300,{},rtg),'28.12.\nRTG pluća: usporedba s 10.11.2026.');
+assert.equal(render(108,{},'28.12. RTG: A\n29.12.2026. 07:10 CT: B'),'RTG: A\n29.12. CT: B');
+assert.equal(render(108,{},'2025-12-28 11:15\nUZV: C'),'28.12.2025.\nUZV: C');
+assert.equal(render(108,{},'RTG bez datuma'),'RTG bez datuma');
+console.log('Lab and report layout checks passed');

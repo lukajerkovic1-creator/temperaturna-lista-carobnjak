@@ -23633,6 +23633,29 @@ function normalizeOhbpFusedSectionLabels(value) {
     return labBoxes;
   }
 
+  // Match the start of the first printed glyph to the actual day grid.
+  // Measurement is repeated whenever the collision solver changes X.
+  function findingColumn(columns,x) {
+    return columns?.find(c=>x+5>=c.left && x+5<c.right)?.iso || '';
+  }
+
+  function findingDate(iso,column) {
+    if(!iso || iso===column)return '';
+    const [y,m,d]=iso.split('-');
+    return d+'.'+m+'.'+(column && column.slice(0,4)!==y?y+'.':'');
+  }
+
+  function radiologyForColumn(text,column) {
+    // Change only report headings, never comparison dates in prose.
+    return text.replace(/^[ \t]*(?:(\d{4}-\d{2}-\d{2})|(\d{1,2})\.[ \t]*(\d{1,2})\.(?:[ \t]*(\d{4})\.?)?)(?:[ T]+(?:u[ \t]+)?\d{1,2}:\d{2}(?::\d{2})?[ \t]*h?)?[ \t]*(?:[:–—-][ \t]*)?(?=\n|$|(?:RTG|UZV|CT|MSCT|MR|MRI|Rtg|RDG|PET|CTA|Doppler)\b)/gim,
+      (full,iso,d,m,y)=>{
+        const id=iso || (y||column.slice(0,4)||'2000')+'-'+m.padStart(2,'0')+'-'+d.padStart(2,'0');
+        if(!isValidIsoDateOnly(id))return full;
+        const label=!column && !iso && !y ? d+'.'+m+'.' : findingDate(id,column);
+        return label ? label+' ' : '';
+      }).split('\n').map(line=>line.trim()).filter(Boolean).join('\n');
+  }
+
   function formatRadiologyFindings(rawText) {
     return normalizeLineBreaks(rawText)
       .split('\n')
@@ -33242,10 +33265,8 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       const specimens=block.options.samples;
       function heading(sample){
         if(line)line+=0.35;
-        if(sample.before)add('Prije prijema',0,width);
-        if(sample.before || sample.heading || block.options.samples.some(s=>s.before)){
-          add(block.options.samples.some(s=>s.before)?sample.stamp:sample.heading,0,width);
-        }
+        const label=findingDate(sample.iso,findingColumn(block.columns,field.x));
+        if(label)add(label,0,width);
       }
       for(const sample of specimens){
         if(!sample.boxes.some((box,i)=>i!==2 && box))continue;
@@ -33286,7 +33307,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         });
         line=Math.max(line,bottom);
       }
-      // Keep timed urine specimens identifiable when separated from blood.
+      // Urine follows the same column rule as blood.
       const urineStart=rows.length;
       for(const sample of specimens.filter(s=>s.boxes[2])){
         heading(sample);
@@ -33300,7 +33321,9 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       if(block.options.courses)return measureAdmissionTherapy(block,field,size);
       if(block.options.samples)return measureSpecimens(block,field,size);
       // Two pixels per edge reserve highlight borders, glyph overhang and print rounding.
-      const lines=getTextBoxLines(measure,block.text,{...field,width:Math.max(1,field.width-6)},{...block.options,noWrap:inlineLabKeys.has(block.key)});
+      const displayText=block.key==='radiologyDays'
+        ? radiologyForColumn(block.text,findingColumn(block.columns,field.x)) : block.text;
+      const lines=getTextBoxLines(measure,displayText,{...field,width:Math.max(1,field.width-6)},{...block.options,noWrap:inlineLabKeys.has(block.key)});
       measure.font=`${block.options.fontWeight||'bold'} ${field.fontSize}px "Times New Roman", Times, serif`;
       const metrics=lines.map(line=>measure.measureText(line));
       const width=Math.max(0,...metrics.map(m=>Math.max(m.width,m.actualBoundingBoxLeft+m.actualBoundingBoxRight)));
@@ -33635,6 +33658,12 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       try{baseRender(background,layoutKey,model,pageNumber,{showLabs:false,showLabHighlights:true,showAdminPlaceholders:false});}
       finally{state.calibration=calibration;drawTextBox=previousDraw;drawAdmissionMarker=previousMarker;}
       const slot=model.previewPages[pageNumber-1];
+      const columns=tagged[layoutKey].dates.map((cell,i)=>{
+        const mapped=mapScannedField(cell);
+        return {left:mapped.x-8,right:mapped.x+mapped.width+8,
+          iso:slot.dates[i]?getLocalIsoDateString(slot.dates[i]):''};
+      });
+      for(const block of source)if(block.key==='radiologyDays')block.columns=columns;
       const groups=new Map();
       for(const sample of model.timeline.issues.length?[]:model.timeline.samples){
         if(sample.page!==slot.pageNumber)continue;
@@ -33645,7 +33674,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         const cell=mapScannedField(tagged[layoutKey].dates[day]);
         const base={...cell,blockIndex:day,blockKey:'datedLab',textAlign:'left',visible:true,
           y:SCANNED_FORM.newY[5]+6,height:SCANNED_FORM.clinicalBottom-SCANNED_FORM.newY[5]-8};
-        source.push({id:pageNumber+':datedLab:'+day,key:'datedLab',base,options:{samples},defaultSize:9.5,
+        source.push({id:pageNumber+':datedLab:'+day,key:'datedLab',base,columns,options:{samples},defaultSize:9.5,
           text:samples.map(s=>[s.stamp,...s.boxes.filter(Boolean)].join('\n')).join('\n\n')});
       }
       return {source,background,markers,number:pageNumber,scannedForm:true};
