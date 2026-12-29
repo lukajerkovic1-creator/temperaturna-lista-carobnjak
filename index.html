@@ -9951,7 +9951,7 @@ Primjer 3..."></textarea>
   // ============================================================
   // VERZIJA APLIKACIJE — jedini izvor istine
   // ============================================================
-  const APP_VERSION = '0.10.29';
+  const APP_VERSION = '0.10.30';
   const APP_BUILD_SHA = 'dec140eed285';
   const PARSER_VERSION = 'temperaturna-lista-parser-v2';
   const PARSER_PROVENANCE_SCHEMA = 'temperaturna-lista-parser-provenance-v1';
@@ -33308,10 +33308,15 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         const label=findingDate(sample.iso,findingColumn(block.columns,field.x));
         if(label)add(label,0,width);
       }
+      // Partition only for drawing. Keep timestamps and source specimens intact.
+      const gases=[];
+      let secondX=0, leftEnd=0, rightEnd=0;
       for(const sample of specimens){
-        if(!sample.boxes.some((box,i)=>i!==2 && box))continue;
-        heading(sample);
         const groups=sample.boxes.map(box=>box?box.split('\n'):[]);
+        const gasStart=groups[3].findIndex(v=>/^ABS\b/.test(v));
+        if(gasStart>=0)gases.push({sample,values:groups[3].splice(gasStart)});
+        if(!groups[0].length && !groups[1].length && !groups[3].length)continue;
+        heading(sample);
         const right=groups[1].concat(groups[3]);
         // Fit each specimen independently. Keep names and numeric values intact.
         const gap=8, available=Math.floor(width-gap);
@@ -33345,7 +33350,21 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
           const x=line<bottom?split:Math.min(split,Math.max(0,width-span(value)));
           add(value,x,width-x,index);
         });
+        secondX=split;
+        leftEnd=bottom;
+        rightEnd=line;
         line=Math.max(line,bottom);
+      }
+      // Place ABS under biochemistry. Wide results can extend left only
+      // below the last blood-count row, never into another day's column.
+      for(const {sample,values} of gases){
+        const x=Math.min(secondX,Math.max(0,width-Math.max(...values.map(span))));
+        const label=findingDate(sample.iso,findingColumn(block.columns,field.x));
+        if(!label && secondX && x===secondX)line=rightEnd;
+        heading(sample);
+        for(const value of values)add(value,x,width-x,3);
+        rightEnd=line;
+        line=Math.max(line,leftEnd);
       }
       // Urine follows the same column rule as blood.
       const urineStart=rows.length;
