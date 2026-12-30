@@ -14,7 +14,7 @@ async function update(url) {
   if (pending.has(url)) return pending.get(url);
   const task = (async () => {
     const res = await fetch(url, {credentials:'omit', referrerPolicy:'no-referrer',
-      redirect:'error', mode:'same-origin', cache:'no-cache'});
+      redirect:'error', mode:'same-origin', cache:'reload'});
     if (res.status !== 200 || res.type !== 'basic' || res.url !== url ||
         !/^text\/html\b/i.test(res.headers.get('content-type') || '') ||
         /private|no-store/i.test(res.headers.get('cache-control') || '') ||
@@ -25,10 +25,11 @@ async function update(url) {
         !html.includes("navigator.serviceWorker.register('./sw.js'") ||
         !html.trimEnd().endsWith('</html>')) return;
     const cache = await caches.open(name);
-    await cache.put(url, res);
+    await cache.put(url, res.clone());
+    return res;
   })();
   pending.set(url, task);
-  try { await task; } finally { pending.delete(url); }
+  try { return await task; } finally { pending.delete(url); }
 }
 
 self.addEventListener('install', event => {
@@ -48,11 +49,12 @@ self.addEventListener('fetch', event => {
   if (!url || req.cache === 'no-store' || req.method !== 'GET' || req.mode !== 'navigate' ||
       req.destination !== 'document' || req.headers.has('range') ||
       req.headers.has('authorization')) return;
-  // Reload requests use the network. Normal visits use the last valid release
-  // immediately while a conditional check prepares the following visit.
-  const refresh = update(url).catch(() => {});
-  event.waitUntil(refresh);
-  if (req.cache === 'reload' || req.cache === 'no-cache') return;
-  event.respondWith(caches.open(name).then(cache => cache.match(url))
-    .catch(() => null).then(hit => hit || fetch(req)));
+  // Prefer a validated release. Keep offline startup available on slow connections.
+  const refresh = update(url).catch(() => undefined);
+  event.waitUntil(refresh.then(() => undefined));
+  event.respondWith((async () => {
+    const cached = await caches.open(name).then(c => c.match(url)).catch(() => undefined);
+    const fresh = cached ? await Promise.race([refresh, new Promise(resolve => setTimeout(resolve, 3000))]) : await refresh;
+    return fresh ? fresh.clone() : cached || fetch(req);
+  })());
 });
