@@ -9951,7 +9951,7 @@ Primjer 3..."></textarea>
   // ============================================================
   // VERZIJA APLIKACIJE — jedini izvor istine
   // ============================================================
-  const APP_VERSION = '0.10.33';
+  const APP_VERSION = '0.10.34';
   const APP_BUILD_SHA = 'dec140eed285';
   const PARSER_VERSION = 'temperaturna-lista-parser-v2';
   const PARSER_PROVENANCE_SCHEMA = 'temperaturna-lista-parser-provenance-v1';
@@ -34130,57 +34130,97 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     // headings, shortened labels or wrapped lines back into clinical fields.
     const extraFields=wizardElement('section',{id:'reviewSourceFields'});
     editor.before(extraFields);
-    const proposal=wizardElement('section',{id:'radiologyProposal',hidden:true});
-    const summaryText=wizardElement('div');
-    const acceptShort=wizardElement('button',{type:'button'},'Prihvati prijedlog');
-    const editShort=wizardElement('button',{type:'button'},'Uredi prijedlog');
-    proposal.append(wizardElement('strong',{},'Prijedlog skraćenog nalaza'),summaryText,acceptShort,editShort);
-    editor.after(proposal);
+    const head=wizardElement('header');
+    const scale=wizardElement('select',{'aria-label':'Veličina slova u pt'});
+    const dismiss=wizardElement('button',{type:'button','aria-label':'Zatvori'},'×');
+    dismiss.onclick=()=>cancel.click();
+    const findingTitle=wizardElement('b');
+    head.append(findingTitle,scale,dismiss);
+    const originalBox=wizardElement('section',{class:'findingSource'});
+    const sourceLabel=wizardElement('b',{},'Izvorni nalaz');
+    const sourceText=wizardElement('p');
+    const modify=wizardElement('button',{type:'button','aria-expanded':'false'},'Uredi izvornik');
+    originalBox.append(sourceLabel,modify,sourceText);
+    const caption=wizardElement('label',{for:'findingDraft'},'Prijedlog za listu');
+    editor.id='findingDraft';
+    apply.setAttribute('aria-label','Primijeni');
+    menu.prepend(head);
+    extraFields.before(originalBox);
+    editor.before(caption);
     css.textContent+=`
-      #radiologyProposal{background:#eef8fa;border:1px solid #acd4dd;border-radius:10px;padding:14px;margin:0 0 12px}
-      #radiologyProposal div{white-space:pre-wrap;overflow-wrap:anywhere;max-height:24vh;overflow:auto;font:18px/1.35 Georgia,serif;color:#122c38;margin:8px 0 12px}
-      #radiologyProposal button:first-of-type{background:#126f90;color:white;margin-right:8px}
-      #printBlockMenu:has(#radiologyProposal:not([hidden]))>textarea{height:clamp(150px,23vh,225px)}
+      #printBlockMenu:not(.finding)>:is(header,.findingSource,label){display:none}
+      #printBlockMenu.finding{width:744px;border:0;border-radius:15px;padding:20px 26px;color:#102e43;font:16px/1.4 Arial,sans-serif}
+      #printBlockMenu.finding>:is(strong,div:not(.findingActions),small:empty),#printBlockMenu.finding [hidden]{display:none!important}
+      #printBlockMenu.finding>header{display:flex;align-items:center;gap:14px;border-bottom:1px solid #cdd9e0;padding-bottom:12px;margin-bottom:16px}
+      #printBlockMenu.finding header b{font-size:23px;margin-right:auto}
+      #printBlockMenu.finding select{width:auto;border:1px solid #acbcc6;border-radius:8px;color:inherit;background:white;font:16px Arial;padding:7px}
+      #printBlockMenu.finding header button{font:30px/1 Arial;border:0;background:none;color:inherit;padding:0 4px}
+      #printBlockMenu.finding .findingSource b{color:#516876}
+      #printBlockMenu.finding .findingSource p{margin:5px 0 17px;font-size:17px;white-space:pre-line;overflow-wrap:anywhere;max-height:30vh;overflow:auto}
+      #printBlockMenu.finding .findingSource button,#printBlockMenu.finding .findingActions button:first-child{min-height:0;color:#11677c;background:none;border:0;font:14px Arial;padding:3px}
+      #printBlockMenu.finding .findingSource button{float:right}
+      #printBlockMenu.finding>label{font-weight:bold;display:block}
+      #printBlockMenu.finding #findingDraft{background:#edfafa;border:1.5px solid #00868e;border-radius:8px;color:#102e43;padding:10px 42px 10px 13px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23066070' stroke-width='1.8'%3E%3Cpath d='M4 16L17 3l4 4L8 20l-5 1zM14 6l4 4'/%3E%3C/svg%3E");background-repeat:no-repeat;background-size:21px;background-position:right 12px top 12px;min-height:48px;max-height:32vh;resize:vertical;margin:5px 0 12px;font:18px/1.4 Arial!important}
+      #printBlockMenu.finding #findingDraft:focus{outline:2px solid #007c8526;outline-offset:1px}
+      #printBlockMenu.finding .findingActions{margin-top:8px;padding-top:14px;border-top:1px solid #cdd9e0;gap:10px;justify-content:flex-end}
+      #printBlockMenu.finding .findingActions button{font:600 16px Arial;padding:9px 18px;border-radius:9px}
+      #printBlockMenu.finding .findingActions button:first-child{margin-right:auto}
+      #printBlockMenu.finding .findingActions button:last-child{background:#006c7e;color:white}
+      #printBlockMenu.finding .findingActions button:last-child:before{content:'✓  '}
+      #printBlockMenu.finding #reviewSourceFields textarea{min-height:56px}
+      @media(max-width:540px){#printBlockMenu.finding{padding:14px}#printBlockMenu.finding header b{font-size:18px}#printBlockMenu.finding>header{gap:5px}#printBlockMenu.finding .findingActions button{padding:8px}}
     `;
-    function microDirty(){
-      return draft.fields.some(f=>f.el.value!==f.original);
+    actions.classList.add('findingActions');
+    function resizeFinding(){
+      if(!draft?.finding||!menu.open||editor.hidden)return;
+      editor.style.height='auto';
+      editor.style.height=Math.ceil(editor.scrollHeight+4)+'px';
     }
-    function offerShort(){
-      if(draft?.micro){
-        const short=wizard.microbiologySuggestion;
-        proposal.hidden=!short || microDirty() || !editor.hidden;
-        summaryText.textContent=proposal.hidden?'':short;
-        return;
+    editor.addEventListener('input',resizeFinding);
+    window.addEventListener('resize',resizeFinding);
+    scale.onchange=()=>{input.value=scale.value;};
+    modify.onclick=()=>{
+      extraFields.hidden=!extraFields.hidden;
+      modify.setAttribute('aria-expanded',String(!extraFields.hidden));
+      modify.textContent=extraFields.hidden?'Uredi izvornik':'Sakrij polja';
+    };
+    extraFields.addEventListener('input',()=>{
+      if(!draft?.micro)return;
+      const dirty=draft.fields.some(f=>f.el.value!==f.original);
+      editor.disabled=dirty;
+      feedback.textContent=dirty?'Izmjena izvornog nalaza uklanja prethodni sažetak.':'';
+    });
+    function prepareFinding(){
+      draft.finding=draft.micro||draft.id==='radiologyRaw';
+      menu.classList.toggle('finding',draft.finding);
+      editor.rows=draft.finding?1:2;editor.disabled=false;editor.style.removeProperty('height');
+      extraFields.hidden=draft.finding;
+      restore.hidden=false;savedLabel.hidden=draft.finding;
+      editor.setAttribute('aria-label',draft.finding?'Prijedlog za listu':'Tekst odabranog bloka');
+      if(!draft.finding)return;
+      findingTitle.textContent=draft.micro?'Mikrobiologija':'Radiologija';
+      scale.replaceChildren();
+      for(let n=Number(input.min);n<=MAX;n+=0.5)scale.append(wizardElement('option',{value:String(n)},'Aa  '+String(n).replace('.',',')+' pt'));
+      scale.value=input.value;
+      modify.hidden=!draft.micro;modify.textContent='Uredi izvornik';modify.setAttribute('aria-expanded','false');
+      editor.hidden=false;editor.style.display='block';
+      if(draft.micro){
+        const groups=[];
+        for(const r of wizard.microbiologyResults){
+          if(!groups.length||groups.at(-1).date!==r.date)groups.push({date:r.date,items:[]});
+          groups.at(-1).items.push([r.sample,r.result].filter(Boolean).join(' '));
+        }
+        sourceText.textContent=groups.map(g=>g.date+'   '+g.items.join('  ·  ')).join('\n');
+        draft.initial=wizard.microbiologySummary||'';
+        editor.value=draft.initial||wizard.microbiologySuggestion||'';
+        restore.hidden=!draft.initial;
+      }else{
+        const original=wizard.radiologyOriginal||draft.initial;
+        sourceText.textContent=original.replace(/(\d{1,2}\.\d{1,2}\.\d{4}\.)\n/g,'$1 ');
+        editor.value=(original===draft.initial&&wizard.radiologySuggestion)||draft.initial;
+        restore.hidden=original===draft.initial;
       }
-      const original=wizard.radiologyOriginal||'', short=wizard.radiologySuggestion||'';
-      const valid=draft?.id==='radiologyRaw' && original && short.trim() && short!==original &&
-        draft.initial===original && editor.value===original;
-      proposal.hidden=!valid;
-      summaryText.textContent=valid?short:'';
     }
-    editor.addEventListener('input',offerShort);
-    extraFields.addEventListener('input',()=>{if(draft?.micro)offerShort();});
-    function setMicroDraft(value){
-      editor.value=value;
-      editor.hidden=!value;
-      editor.style.display=value?'block':'none';
-      offerShort();
-    }
-    function useShort(save){
-      if(draft?.micro && !proposal.hidden && !microDirty()){
-        setMicroDraft(wizard.microbiologySuggestion);
-        if(save)apply.click();
-        else{editor.focus();feedback.textContent='Uredite sažetak pa odaberite Primijeni.';}
-        return;
-      }
-      if(proposal.hidden||draft?.id!=='radiologyRaw'||els.radiologyRaw.value!==draft.initial)return;
-      editor.value=wizard.radiologySuggestion;
-      offerShort();
-      if(save)apply.click();
-      else{editor.focus();feedback.textContent='Uredite prijedlog pa odaberite Primijeni.';}
-    }
-    acceptShort.onclick=()=>useShort(true);
-    editShort.onclick=()=>useShort(false);
     let draft=null;
     const sourceKeys={diagnosis:'diagnosis',therapy:'therapy',ohbpTherapyBox:'ohbpTherapy',
       patientOriginBox:'patientOrigin',allergiesBox:'allergies',radiologyDays:'radiologyRaw',
@@ -34229,19 +34269,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         'Primijeni ažurira podatke u obrascu i na svim stranicama liste. Odustani odbacuje izmjene.':
         'Za ovaj element moguće je mijenjati veličinu slova.';
       draft.micro=key==='microbiology' && !isSample;
-      editor.style.removeProperty('height');
-      if(draft.micro){
-        extraFields.before(proposal);
-        proposal.after(editor);
-        editor.style.height='150px';
-        draft.initial=wizard.microbiologySummary||'';
-        setMicroDraft(draft.initial);
-        savedLabel.textContent='Sažetak se prikazuje na prvoj stranici. Cjeloviti nalazi ostaju u nastavku. Izmjena izvornog nalaza uklanja sažetak.';
-      }else{
-        extraFields.after(editor);
-        editor.after(proposal);
-      }
-      if(editor.hidden && (!draft.micro || proposal.hidden))fields[0]?.el.focus();
+      prepareFinding();
     }
     function commitSource(b,requested){
       const {fields,id,prefix,initial}=draft;
@@ -34260,6 +34288,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
           const [i,prop]=k.split('-');samples[i][prop]=value;microChanged=true;
         }else changes.set(k,value);
       }
+      if(id==='radiologyRaw' && !editor.value.trim()){feedback.textContent='Unesite nalaz ili odaberite Odustani.';return;}
       if(id&&editor.value!==initial){
         const raw=prefix?editor.value.replace(/^Th\.\s*OHBP:\s*/i,''):editor.value;
         if(els[id].maxLength>0&&raw.length>els[id].maxLength){feedback.textContent='Tekst je dulji od dopuštenog unosa u obrascu.';return;}
@@ -34297,7 +34326,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       for(const [k,v] of changes)els[k].dispatchEvent(new Event(typeof v==='boolean'?'change':'input',{bubbles:true}));
       ensure();
       const fresh=documents[pageIndex]?.source.find(item=>item.id===b.id&&item.key===b.key);
-      if(fresh && (!changed || applied!==b.size))blockEdits[b.id]={source:fresh.originalText,text:fresh.text,size:applied};
+      if(fresh && (!changed || applied!==b.size || b.options.sideSwab || b.key==='radiologyDays')){blockEdits[b.id]={source:fresh.originalText,text:fresh.text,size:applied};cacheKey='';}
       onFormChanged();wizardValidate();
       els.labRaw.dispatchEvent(new Event('labReviewEdit'));
       screenPreviewIndex=Math.min(pageIndex,documents.length-1);
@@ -34315,7 +34344,9 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       menu.hidden=false;title.textContent=labels[block.key]||block.key;
       input.min=String(minimumPt(block.key));input.value=String(block.size);editor.value=block.text;updateEditorFont();
       savedLabel.textContent=hospitalDayDraft?'Upišite broj dana. Svi dani u pregledu odmah se prilagođavaju. Primijeni sprema promjenu; Odustani vraća prethodni niz.':'Uređujete ovaj blok na listi. Nakon primjene odaberite Spremi na računalo za spremanje u datoteku pacijenta.';
-      prepareSource(block);offerShort();if(!menu.open)menu.showModal();refreshScreenPreview();(draft.micro&&!proposal.hidden?acceptShort:editor.hidden?extraFields.querySelector("input,textarea"):editor)?.focus();
+      prepareSource(block);if(!menu.open)menu.showModal();refreshScreenPreview();resizeFinding();
+      (editor.hidden?extraFields.querySelector('input,textarea'):editor)?.focus();
+      menu.scrollTop=0;
     }
     function hide(){
       if(hospitalDayDraft){cacheKey='';hospitalDayDraft=null;}draft=null;extraFields.replaceChildren();
@@ -34367,7 +34398,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       commitSource(b,requested);
     };
     cancel.onclick=hide;menu.addEventListener('cancel',event=>{event.preventDefault();hide();});
-    restore.onclick=()=>{const b=active();if(b){editor.value=(draft.id==='radiologyRaw' && wizard.radiologyOriginal)||draft.initial;offerShort();for(const {el,original} of draft.fields){if(el.type==="checkbox")el.checked=original;else el.value=original;}if(draft.micro)setMicroDraft('');feedback.textContent='Izvorni tekst je vraćen u uređivač. Odaberite Primijeni za potvrdu.';}};
+    restore.onclick=()=>{const b=active();if(b){editor.value=(draft.id==='radiologyRaw' && wizard.radiologyOriginal)||draft.initial;for(const {el,original} of draft.fields){if(el.type==="checkbox")el.checked=original;else el.value=original;}if(draft.micro){editor.value='';editor.disabled=false;}resizeFinding();feedback.textContent='Izvorni tekst je vraćen u uređivač. Odaberite Primijeni za potvrdu.';}};
     editor.addEventListener('keydown',event=>{if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();apply.click();}});
     // Font controls change the draft; Apply commits text and typography together.
     input.addEventListener('change',()=>change(input.value));
