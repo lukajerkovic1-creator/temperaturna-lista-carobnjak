@@ -9951,7 +9951,7 @@ Primjer 3..."></textarea>
   // ============================================================
   // VERZIJA APLIKACIJE — jedini izvor istine
   // ============================================================
-  const APP_VERSION = '0.10.36';
+  const APP_VERSION = '0.10.37';
   const APP_BUILD_SHA = 'dec140eed285';
   const PARSER_VERSION = 'temperaturna-lista-parser-v2';
   const PARSER_PROVENANCE_SCHEMA = 'temperaturna-lista-parser-provenance-v1';
@@ -10031,7 +10031,7 @@ Primjer 3..."></textarea>
   });
 
   // Sync into <title> and footer-note immediately at startup
-  document.title = `Temperaturna lista – offline ${APP_VERSION} · TL-1230.4`;
+  document.title = `Temperaturna lista – offline ${APP_VERSION} · TL-1230.5`;
   const _vNote = document.getElementById('appVersionNote');
   if (_vNote) _vNote.textContent = `Verzija: ${APP_VERSION} · build ${APP_BUILD_SHA}. ${_vNote.textContent}`;
 
@@ -33446,7 +33446,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       if(!cancelled&&last.moved&&!last.error){saveMove({...placed,[chosen]:last.pos});return;}
       paint(previewStage.querySelector('canvas'),here(),false,true);drawSelection();outline();
       if(last.error&&!cancelled)control('layoutPick').textContent=last.error+' · pomak otkazan';
-      if(!cancelled&&!last.moved&&!last.handle){
+      if(!cancelled&&!last.moved&&(!last.handle||b.options.samples)){
         show(b);
       }
     }
@@ -34376,85 +34376,138 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     function position(){}
     function updateEditorFont(){editor.style.fontSize=Math.max(20,Number(input.value)*1.8)+'px';}
     let hospitalDayDraft=null;
-    // Bind individual controls to exact offsets in the original result, preserving units and other samples.
-    function valueGrid(parent,raw,parts,notify){
-      const grid=E('section','tg');parent.append(grid);
-      const baseline=raw.value;
-      for(const part of parts){
-        part.field=fld(grid,part.name,part.value,()=>{
-          let next=baseline;
-          for(const p of parts.slice().sort((a,b)=>b.start-a.start)){
-            const v=p.field?.value??p.value;
-            next=next.slice(0,p.start)+v+next.slice(p.start+p.value.length);
-          }
-          raw.value=next;notify();
-        });
-      }
-      return grid;
-    }
+    tlStyle.textContent+="#tlLab.tlDialog .tbody{padding:10px 24px}\n#tlLab .tbody h3{margin:8px 0 2px;color:var(--green);font:700 18px/1.35 \"List Review\",Arial}\n#tlLab h3 small{font-size:13px;font-weight:500;margin-left:10px;color:#516876}\n#tlLab.tlDialog .labDate select{width:auto!important;border:none!important;min-height:30px!important;padding:2px!important;font-weight:600!important}\n#tlLab .labCells{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));max-height: min(320px,34dvh);overflow-y:auto;scrollbar-color:#97b9ba transparent;scrollbar-width:thin}\n#tlLab .labPair{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:0 10px 0 4px;box-sizing:border-box;min-height:32px;border-bottom:1px solid #d5e0e6;margin:0;color:#415267;font:500 16px \"List Review\",Arial}\n#tlLab .labPair:nth-child(even){border-left:1px solid #d5e0e6;padding-left:14px}\n#tlLab .labPair span{overflow-wrap:anywhere;min-width:0}\n#tlLab.tlDialog .labPair input[type=text]{min-width:0!important;width:44%!important;min-height:26px!important;height:26px!important;text-align:right;font-weight:650!important}\n#tlLab.tlDialog .tbody :is(.labPair input[type=text],textarea.labLine){box-sizing:border-box;border:none!important;outline:none!important;box-shadow:none!important;border-radius:4px!important;padding:2px 6px!important;margin:0}\n#tlLab.tlDialog .tbody textarea.labLine{display:block;field-sizing:content;min-height:30px!important;max-height:14dvh!important;resize:vertical;border-bottom:1px solid #c4d2da!important;font:15px/1.35 \"List Review\",Arial!important}\n#tlLab.tlDialog .tbody :is(.labPair input[type=text],textarea.labLine):is(:focus,.edited){background:#d5faec!important;box-shadow:inset 0 -2px #00796e!important;caret-color:#006762}\n#tlLab details summary{cursor:pointer;font-weight:600}\n#tlLab details{margin:9px 0}\n#tlLab [role=status]{color:#a53624;margin:6px 0}\n#tlLab [role=status]:empty{display:none}\n#tlLab .rxFont{display:flex;border:1px solid #c5d5db;border-radius:9px;overflow:hidden}\n#tlLab.tlDialog .thd .rxFont button{min-width:0!important;border:0!important;padding:4px 9px!important;border-radius:0!important;white-space:nowrap}\n#tlLab.tlDialog .thd .rxFont button:nth-child(2){border-inline:1px solid #c5d5db!important}\n@media(max-width:540px){#tlLab .thd span{display:none}#tlLab .labCells{grid-template-columns:1fr}#tlLab .labPair:nth-child(even){border-left:none;padding-left:4px}#tlLab.tlDialog .thd .rxFont button{padding:3px!important}}\n#tlLab.tlDialog .tbody h3 small{display:inline!important;font-weight:400!important;font-size:13px!important}\n#tlLab.tlDialog .labPair input[type=text]{margin:0!important}\n#tlLab.tlDialog .labPair{height:32px}\n#tlLab .labCells{max-height:clamp(160px,round(down,35dvh,32px),320px)}\n#tlLab .labCells.expanded{max-height:none}#tlLab.tlDialog .tbody h3 button.add{float:right;min-height:22px!important;padding:0 6px!important;font-size:14px!important}#tlLab.tlDialog .labPair{height:auto;min-height:32px}";
+    // Each draft is rebuilt from the exact selected specimen. Never edit a printed abbreviation.
     function showLabResults(block){
       const dialog=E('dialog'),body=E('article'),original=els.labRaw.value;
       dialog.id='tlLab';
       const source=E('textarea'),status=E('p'),slot=E('article'),selector=E('select');
-      status.setAttribute('role','status');source.rows=10;source.value=original;
-      source.setAttribute('aria-label','Izvorni tekst laboratorija');selector.setAttribute('aria-label','Uzorkovanje');
-      let current=original,tab=block.key==='absSide'?'ABS':'Krv',index=0;
-      function sync(){
-        if(current!==els.labRaw.value){status.textContent='Obrazac je promijenjen. Ponovno otvorite nalaz.';return false}
-        if(source.value.length>12000){status.textContent='Unos prelazi 12 000 znakova.';return false}
-        if(current!==source.value){
-          current=els.labRaw.value=source.value;
-          els.labRaw.dispatchEvent(new Event('input',{bubbles:true}));
-          els.labRaw.dispatchEvent(new Event('labReviewEdit'));refreshScreenPreview();
-        }
-        status.textContent=labIssues[0]||'';return !labIssues.length;
-      }
+      const detail=E('details'),head=E('section','labDate'),tools=E('article','rxFont');
+      const admission=getFormData().admissionDate, timeline=()=>labTimeline(source.value,admission,2);
+      source.value=original;source.rows=8;source.setAttribute('aria-label','Izvorni tekst laboratorija');
+      selector.setAttribute('aria-label','Uzorkovanje');status.setAttribute('role','status');
+      const id=block.id.replace(/:abs$/,''),initial=blockEdits[id]?.size||block.size;
+      let size=initial,index=Math.max(0,timeline().samples.findIndex(s=>s.rawStart===block.options.samples[0]?.rawStart));
+      const first=index,pt=bt('',()=>font(block.defaultSize||9.5));
+      function font(n){size=Math.min(MAX,Math.max(minimumPt('datedLab'),n));pt.textContent=String(size).replace('.',',')+' pt'}
+      tools.append(bt('−',()=>font(size-.5)),pt,bt('+',()=>font(size+.5)));
+      tools.setAttribute('aria-label','Veličina slova na listi');font(size);
+      head.append(selector);detail.append(E('summary','','Izvorni laboratorijski nalaz'),source,bt('+ Dodaj uzorkovanje',()=>{
+        source.value+=(source.value.trim()?'\n':'')+formatIsoDateToCroatian(admission)+' ';
+        index=selector.options.length;source.focus();source.setSelectionRange(source.value.length,source.value.length);
+        source.scrollTop=source.scrollHeight;status.textContent='Provjerite datum i unesite nalaz.';
+      },'add'));
+      body.append(head,slot,detail,status);
       function draw(){
         slot.replaceChildren();
-        const samples=labTimeline(source.value,getFormData().admissionDate,2).samples;
-        selector.replaceChildren(...samples.map((s,i)=>new Option(s.stamp,i)));
+        const {samples,issues}=timeline(),base=source.value;
+        status.textContent=issues[0]||'';
+        selector.replaceChildren(...samples.map((s,i)=>{
+          const same=samples.filter(t=>t.iso===s.iso);
+          return new Option(formatIsoDateToCroatian(s.iso)+(same.length>1?' · uzorak '+(same.indexOf(s)+1):''),i);
+        }));
         index=Math.max(0,Math.min(index,samples.length-1));selector.selectedIndex=index;
-        selector.hidden=tab==='Izvorni tekst'||!samples.length;
-        const sample=samples[index],parts=[];
-        if(tab==='Izvorni tekst'){slot.append(source);return}
-        if(sample&&source.value.slice(sample.rawStart,sample.rawStart+sample.raw.length)===sample.raw){
-          const body=sample.raw;
-          let group='Krv';
-          for(const m of body.matchAll(/(?:^|[,;\n](?!\d))\s*([^,;\n]+(?:,\d+[^,;\n]*)*)/g)){
-            const token=m[1].trimEnd();
-            if(/^(?:urin\b|boja\b|izgled\b|RVM\b|nitriti\b|sediment\b|\(U\)|relativna volumna masa)/i.test(token))group='Urin';
-            if(/^(?:ABS\b|\([avk]K\))/i.test(token))group='ABS';
-            if(tab!==group)continue;
-            const found=token.match(/^(?:(?:urin|ABS)\s*:\s*)?(?:\([a-z]K?\)\s*)?(.+?)\s*(?:=|:|\s)\s*((?:[<>≤≥]\s*)?[+-]?\d+(?:[.,]\d+)?(?:[-–]\d+)?|trag|neg\.?|norm\.?|dosta|nešto|bistar|žuta)(?=\s|$)/i);
-            if(!found)continue;
-            const start=sample.rawStart+m.index+m[0].indexOf(m[1])+found[0].length-found[2].length;
-            const unit=token.slice(found[0].length).trim();
-            parts.push({name:found[1].replace(/^PROKAL$/i,'PCT')+(unit?' · '+unit:''),start,value:found[2]});
+        const s=samples[index];
+        if(!s||base.slice(s.rawStart,s.rawStart+s.raw.length)!==s.raw){
+          detail.open=true;status.textContent||='Uredite nalaz u izvornom tekstu.';return;
+        }
+        let group='Krv';
+        const blood=[],ranges=[],parts=[];
+        for(const m of s.raw.matchAll(/(?:^|[,;\n](?!\d))\s*([^,;\n]+(?:,\d+[^,;\n]*)*)/g)){
+          const t=m[1].trimEnd(),start=s.rawStart+m.index+m[0].indexOf(m[1]);
+          if(!t)continue;
+          if(/^(?:urin\b|boja\b|izgled\b|RVM\b|nitriti\b|sediment\b|\(U\)|relativna volumna masa)/i.test(t))group='Urin';
+          else if(/^(?:ABS\b|\([avk]K\))/i.test(t))group='ABS';
+          else if(/^(?:Krv|KKS|CRP|PROKAL|PCT|Hb|KREA|UREJA|Na|GUK|AST|ALT)\b/i.test(t))group='Krv';
+          const found=group==='Krv'&&t.match(/^(?:\([a-z]K?\)\s*)?(.+?)\s*(?:=|:|\s)\s*((?:[<>≤≥]\s*)?[+-]?\d+(?:[.,]\d+)?(?:[-–]\d+)?|trag|neg\.?|norm\.?|dosta|nešto|bistar|žuta)(?=\s|$)/i);
+          if(found){
+            const name=found[1].replace(/^PROKAL$/i,'PCT'),unit=t.slice(found[0].length).trim();
+            const pos=start+found[0].length-found[2].length;
+            blood.push({name,unit,start:pos,end:pos+found[2].length});
+          }else{
+            const name=group==='Krv'?'Ostali nalazi':group,last=ranges.at(-1);
+            if(last?.name===name&&!base.slice(last.end,start).replace(/[,;\s]/g,''))last.end=start+t.length;
+            else ranges.push({name,start,end:start+t.length});
           }
         }
-        if(!parts.length)slot.append(E('p','hint','Nema prepoznatih polja. Provjerite karticu Izvorni tekst.'));
-        const rank=name=>{const key=name.split(' · ')[0];const i=['SE','PCT','CRP','E','Hb','Trc','Lkc'].indexOf(key);return i===-1?100:i};
-        if(tab==='Krv')parts.sort((a,b)=>rank(a.name)-rank(b.name));
-        valueGrid(slot,source,parts,sync);
+        function bind(part,field,numeric){
+          const raw=base.slice(part.start,part.end);
+          part.field=field;part.initial=field.value=numeric?raw.replace('.',','):raw;
+          parts.push(part);field.spellcheck=false;
+          field.oninput=()=>{
+            let next=base;
+            for(const p of parts.slice().sort((a,b)=>b.start-a.start)){
+              const changed=p.field.value!==p.initial;
+              p.field.classList.toggle('edited',changed);
+              if(changed)next=next.slice(0,p.start)+p.field.value+next.slice(p.end);
+            }
+            source.value=next;status.textContent='';
+          };
+        }
+        const rank=p=>{const i=['SE','PCT','CRP','E','Hb','Trc','Lkc','Htc','MCV','MCH','MCHC','RDW','MPV','UREJA','KREA','Na','K','AST','ALT','GUK','INR'].indexOf(p.name);return i<0?100:i};
+        blood.sort((a,b)=>rank(a)-rank(b));
+        if(blood.length){
+          const grid=E('article','labCells'),title=E('h3','','Krv');
+          title.append(E('small','',blood.length+' parametara'));if(blood.length>16){
+            const expand=bt('Prikaži sve',()=>{
+              const open=grid.classList.toggle('expanded');
+              expand.textContent=open?'Sažmi':'Prikaži sve';expand.setAttribute('aria-expanded',String(open));
+              grid.scrollTop=0;
+            },'add');
+            expand.setAttribute('aria-expanded','false');title.append(expand);
+          }
+          slot.append(title,grid);
+          blood.forEach((p,i)=>{
+            const label=E('label','labPair'),f=E('input'),name=E('span','',({UREJA:'Ureja',KREA:'Krea'})[p.name]||p.name);
+            f.type='text';label.title=p.name+(p.unit?' · '+p.unit:'');f.setAttribute('aria-label',label.title);
+            label.append(name,f);grid.append(label);bind(p,f,true);
+            f.onfocus=()=>f.select();
+            f.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();blood[i+(e.shiftKey?-2:2)]?.field.focus()}};
+          });
+        }
+        for(const p of ranges.sort((a,b)=>Number(a.name==='ABS')-Number(b.name==='ABS'))){
+          const f=E('textarea','labLine');f.rows=1;f.setAttribute('aria-label',p.name);
+          slot.append(E('h3','',p.name),f);bind(p,f,false);
+        }
+        if(!parts.length)detail.open=true;
       }
-      selector.onchange=()=>{index=selector.selectedIndex;draw()};
-      source.oninput=sync;
-      function render(){
-        body.replaceChildren(selector);
-        tabs(body,['Krv','Urin','ABS','Izvorni tekst'],tab,t=>{tab=t;draw()});
-        body.append(slot,bt('+ Dodaj uzorkovanje',()=>{
-          tab='Izvorni tekst';render();source.value+= (source.value.trim()?'\n':'')+formatIsoDateToCroatian(getFormData().admissionDate)+' ';
-          source.focus();source.setSelectionRange(source.value.length,source.value.length);source.scrollTop=source.scrollHeight;
-          status.textContent='Provjerite datum i unesite nalaz.';
-        },'add'),status,E('small','hint','Izmjene se odmah prikazuju na listi. Odustani vraća prethodne vrijednosti.'));
-        draw();
+      selector.onchange=()=>{if(!validFields()){selector.selectedIndex=index;return}index=selector.selectedIndex;draw()};
+      source.oninput=draw;
+      function revert(){source.value=original;index=first;font(initial);draw();body.scrollTop=0}
+      function commit(){
+        if(els.labRaw.value!==original){status.textContent='Obrazac je promijenjen. Ponovno otvorite nalaz.';return}
+        if(source.value.length>12000){status.textContent='Unos prelazi 12 000 znakova.';return}
+        if(!validFields())return;
+        save();
       }
-      function revert(){source.value=original;sync();render()}
-      const back=bt('Odustani',()=>{revert();dialog.close()});
-      frame(dialog,'Laboratorijski nalazi','lab',body,bt('',revert),back,bt('Primijeni',()=>{if(sync())dialog.close()}));
-      dialog.oncancel=e=>{e.preventDefault();back.click()};dialog.onclose=()=>dialog.remove();
-      index=Math.max(0,labTimeline(original,getFormData().admissionDate,2).samples.findIndex(s=>s.rawStart===block.options.samples[0]?.rawStart));
-      render();(fullscreenDialog.open?fullscreenDialog:document.body).append(dialog);dialog.showModal();
+      function validFields(){
+        for(const f of slot.querySelectorAll('.labPair input')){
+          if(!/^(?:(?:[<>≤≥]\s*)?[+-]?\d+(?:[.,]\d+)?(?:[-–]\d+)?|trag|neg\.?|norm\.?|dosta|nešto|bistar|žuta)$/i.test(f.value.trim())){
+            status.textContent='Provjerite vrijednost za '+f.getAttribute('aria-label')+'. Za brisanje stavke uredite izvorni nalaz.';f.focus();return;
+          }
+        }
+        return true;
+      }
+      function save(){
+        const issue=timeline().issues[0];
+        if(issue){status.textContent=issue;detail.open=true;return}
+        if(source.value!==original){
+          els.labRaw.value=source.value;els.labRaw.dispatchEvent(new Event('input',{bubbles:true}));
+          els.labRaw.dispatchEvent(new Event('labReviewEdit'));
+        }
+        ensure();
+        const fresh=documents.flatMap(p=>p.source).find(b=>b.id===id);
+        if(fresh&&(size!==initial||source.value!==original)){
+          blockEdits[id]={source:fresh.originalText,text:fresh.text,size};cacheKey='';onFormChanged();
+        }
+        dialog.close();refreshScreenPreview();
+      }
+      const back=bt('Odustani',()=>dialog.close());
+      frame(dialog,'Laboratorijski nalazi','lab',body,bt('',revert),back,bt('Primijeni',commit));
+      dialog.querySelector('.tx').before(tools);
+      dialog.onclose=()=>dialog.remove();draw();
+      (fullscreenDialog.open?fullscreenDialog:document.body).append(dialog);dialog.showModal();
+      if(block.key==='absSide')slot.querySelector('[aria-label="ABS"]')?.focus();
     }
     // Review edits always start with the actual form data. Never parse rendered
     // headings, shortened labels or wrapped lines back into clinical fields.
