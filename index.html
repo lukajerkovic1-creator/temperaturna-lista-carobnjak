@@ -9951,7 +9951,7 @@ Primjer 3..."></textarea>
   // ============================================================
   // VERZIJA APLIKACIJE — jedini izvor istine
   // ============================================================
-  const APP_VERSION = '0.10.30';
+  const APP_VERSION = '0.10.31';
   const APP_BUILD_SHA = 'dec140eed285';
   const PARSER_VERSION = 'temperaturna-lista-parser-v2';
   const PARSER_PROVENANCE_SCHEMA = 'temperaturna-lista-parser-provenance-v1';
@@ -33454,7 +33454,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     }
     function solve(page,sizes,spacing,share) {
       const expandableKeys=new Set(['vitalSignsDays','radiologyDays','microbiology','therapy','followUpControlDays','patientHeader','unclassified']);
-      const blocks=page.source.map(source=>{
+      const blocks=page.source.filter(b=>!b.options.sideSwab).map(source=>{
         const b={...source,leading:spacing[source.id]||1.2};
         const size=sizes[b.id];
         if(!expandableKeys.has(b.key))return measured(b,size);
@@ -33687,6 +33687,34 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
           break sideSearch;
         }
       }
+      // Keep the full results on the continuation sheet. Only add a side
+      // copy in free space after labs, ABS and radiology have settled.
+      const swab=page.source.find(b=>b.options.sideSwab);
+      if(swab){
+        const lab=blocks.find(b=>b.key==='datedLab');
+        const left=SCANNED_FORM.newX[2]+6,right=SCANNED_FORM.right-6;
+        const top=lab?lab.field.y:SCANNED_FORM.newY[5]+6;
+        const x0=lab?lab.field.x:swab.base.x;
+        const x1=lab?x0+lab.width:x0;
+        const gap=Math.max(GAP,8);
+        const ys=[top,...blocks.map(b=>b.field.y+b.height+gap)
+          .filter(y=>y>top && y<top+(lab?lab.height:160)).sort((a,b)=>a-b)];
+        placeSwab:for(const y of ys){
+          for(const [lo,hi,reverse] of [[x1+gap,right,false],[left,x0-gap,true]]){
+            if(hi-lo<130)continue;
+            const width=Math.min(hi-lo,540);
+            const base={...swab.base,x:lo,y,width};
+            const b=measured({...swab,base},sizes[swab.id]);
+            if(!b.lines.length||b.inkWidth>width||y+b.height>SCANNED_FORM.clinicalBottom-gap)continue;
+            b.width=b.field.width=base.width=Math.ceil(b.inkWidth);
+            if(reverse)b.field.x=base.x=hi-b.width;
+            const area={x:base.x-gap,y:y-gap,width:b.width+2*gap,height:b.height+2*gap};
+            if(blocks.some(o=>rectsOverlap(area,{x:o.field.x,y:o.field.y,width:o.width,height:o.height})))continue;
+            blocks.push(b);
+            break placeSwab;
+          }
+        }
+      }
       const issues=new Set(), violations={};
       function violation(key,amount,...ids){if(amount>0){violations[key]=amount;ids.forEach(id=>issues.add(id));}}
       blocks.forEach(b=>{b.rect={x:b.field.x-2,y:b.field.y-2,width:b.width+4,height:b.height+4};
@@ -33892,6 +33920,17 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
             }
           }
         } finally {state.previewPagePairStart=pair;state.previewListIndex=index;}
+        if(data.microbiologyEnabled && documents[0]){
+          const rows=data.microbiologyResults.filter(r=>
+            /bris|sars[ -]?cov|covid|influenc|grip[aeu]|\bRSV\b|streptokok.*(?:grl|ždrijel)/i.test(r.sample)
+            && r.result.trim() && r.sample.length+r.result.length<=110);
+          if(rows.length){
+            const text=rows.slice(0,4).map(r=>[r.date,r.sample.trim()+':',r.result.trim()].filter(Boolean).join(' ')).join('\n');
+            documents[0].source.push({id:'1:microbiology:side',key:'microbiology',text,
+              base:{x:SCANNED_FORM.newX[3+model.admissionDayIndex]||SCANNED_FORM.newX[3],textAlign:'left',visible:true},
+              options:{sideSwab:true},defaultSize:9.5});
+          }
+        }
         const supplements=captureSupplements(data);
         supplements.forEach((page,index)=>page.number=documents.length+index+1);
         documents.push(...supplements);
