@@ -9951,7 +9951,7 @@ Primjer 3..."></textarea>
   // ============================================================
   // VERZIJA APLIKACIJE — jedini izvor istine
   // ============================================================
-  const APP_VERSION = '0.10.35';
+  const APP_VERSION = '0.10.36';
   const APP_BUILD_SHA = 'dec140eed285';
   const PARSER_VERSION = 'temperaturna-lista-parser-v2';
   const PARSER_PROVENANCE_SCHEMA = 'temperaturna-lista-parser-provenance-v1';
@@ -10031,7 +10031,7 @@ Primjer 3..."></textarea>
   });
 
   // Sync into <title> and footer-note immediately at startup
-  document.title = `Temperaturna lista – offline ${APP_VERSION} · TL-1230.3`;
+  document.title = `Temperaturna lista – offline ${APP_VERSION} · TL-1230.4`;
   const _vNote = document.getElementById('appVersionNote');
   if (_vNote) _vNote.textContent = `Verzija: ${APP_VERSION} · build ${APP_BUILD_SHA}. ${_vNote.textContent}`;
 
@@ -33097,7 +33097,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     `));
     const past=[], future=[];
     const fields=[els.therapy,els.ohbpTherapy];
-    const labels={therapy:'kronična terapija',ohbpTherapy:'terapija u OHBP-u',antimicrobialCourses:'antimikrobna terapija'};
+    const labels={sheet:'terapija',therapy:'kronična terapija',ohbpTherapy:'terapija u OHBP-u',antimicrobialCourses:'antimikrobna terapija'};
     let last={}, group=null;
     function refresh(){
       for(const [button,stack,label] of [[undo,past,'Poništi (Ctrl+Z)'],[redo,future,'Ponovi (Ctrl+Y)']]){
@@ -33149,7 +33149,13 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       const entry=from.pop(), key=entry.key;
       const value=forward?entry.after:entry.before;
       to.push(entry);
-      if(key==='antimicrobialCourses'){
+      if(key==='sheet'){
+        const [text,courses]=JSON.parse(value);
+        antimicrobialCourses=courses;updateCourseButton();
+        last.therapy=els.therapy.value=text;syncTherapyEditorFromTextarea();
+        els.therapy.dispatchEvent(new Event('input',{bubbles:true}));
+        wizard.manual.add('antimicrobialCourses');
+      }else if(key==='antimicrobialCourses'){
         antimicrobialCourses=JSON.parse(value);
         updateCourseButton();
         if(wizard.step===3)courseButton.focus();
@@ -33162,7 +33168,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         field.dispatchEvent(new Event('input',{bubbles:true}));
       }
       refresh();
-      wizardChanged(key);
+      wizardChanged(key==='sheet'?'therapy':key);
       if(wizard.step===7)refreshScreenPreview();
     }
     undo.onclick=()=>move(false);
@@ -33180,7 +33186,11 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       move(key==='y'||event.shiftKey);
     },true);
     reset();
-    return {reset,record};
+    function sheet(text,courses){
+      record('sheet',JSON.stringify([els.therapy.value,antimicrobialCourses]),JSON.stringify([text,courses]));
+      last.therapy=text;
+    }
+    return {reset,record,sheet};
   }
   const therapyHistory=installTherapyHistory();
 
@@ -33437,7 +33447,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       paint(previewStage.querySelector('canvas'),here(),false,true);drawSelection();outline();
       if(last.error&&!cancelled)control('layoutPick').textContent=last.error+' · pomak otkazan';
       if(!cancelled&&!last.moved&&!last.handle){
-        if(b.entries&&last.start.y<b.field.y+b.coursesHeight)openCourses();else show(b);
+        show(b);
       }
     }
     previewStage.addEventListener('pointerup',e=>{if(drag?.pointer===e.pointerId)endMove(false);});
@@ -34615,14 +34625,19 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       if(id==='radiologyRaw' && !editor.value.trim()){feedback.textContent='Unesite nalaz ili odaberite Odustani.';return;}
       if(id&&editor.value!==initial){
         const raw=prefix?editor.value.replace(/^Th\.\s*OHBP:\s*/i,''):editor.value;
-        if(els[id].maxLength>0&&raw.length>els[id].maxLength){feedback.textContent='Tekst je dulji od dopuštenog unosa u obrascu.';return;}
+        if((id==='therapy'&&raw.length>8000)||(els[id].maxLength>0&&raw.length>els[id].maxLength)){feedback.textContent='Tekst je dulji od dopuštenog unosa u obrascu.';return;}
         changes.set(id,raw);
       }
       const applied=Math.round(requested*2)/2;
       const summary=draft.micro?editor.value.trim():'';
       if(draft.micro && !microChanged && summary.length>1200){feedback.textContent='Sažetak može imati najviše 1200 znakova.';return;}
       const summaryChanged=draft.micro && summary!==draft.initial;
-      const changed=changes.size||microChanged||summaryChanged;
+      const coursesChanged=draft.nextCourses && JSON.stringify(antimicrobialCourses)!==JSON.stringify(draft.nextCourses);
+      if(coursesChanged){
+        therapyHistory.sheet(editor.value,draft.nextCourses);
+        antimicrobialCourses=draft.nextCourses;wizard.manual.add('antimicrobialCourses');updateCourseButton();
+      }
+      const changed=changes.size||microChanged||summaryChanged||coursesChanged;
       const pageIndex=screenPreviewIndex;
       if(changed){
         // Remove stale copies of the edited field, including continuation pages.
@@ -34650,13 +34665,113 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       for(const [k,v] of changes)els[k].dispatchEvent(new Event(typeof v==='boolean'?'change':'input',{bubbles:true}));
       ensure();
       const fresh=documents[pageIndex]?.source.find(item=>item.id===b.id&&item.key===b.key);
-      if(fresh && (!changed || applied!==b.size || b.options.sideSwab || b.key==='radiologyDays')){blockEdits[b.id]={source:fresh.originalText,text:fresh.text,size:applied};cacheKey='';}
+      if(fresh && (!changed || b.key==='therapy' || applied!==b.size || b.options.sideSwab || b.key==='radiologyDays')){blockEdits[b.id]={source:fresh.originalText,text:fresh.text,size:applied};cacheKey='';}
       onFormChanged();wizardValidate();
       els.labRaw.dispatchEvent(new Event('labReviewEdit'));
       screenPreviewIndex=Math.min(pageIndex,documents.length-1);
       refreshScreenPreview();
     }
+    tlStyle.textContent+="#printBlockMenu.tlDialog .rxBox{border:1px solid #9db8c3;border-radius:11px;position:relative;overflow:hidden}\n#printBlockMenu .rxBox:focus-within{border-color:#008b81;box-shadow:0 0 0 3px #008b811c}\n#printBlockMenu.tlDialog .rxBox textarea.rxPad{display:block;box-sizing:border-box;resize:none;white-space:pre;overflow:auto;outline:none!important;box-shadow:none!important;border:none!important;margin:0!important;padding:14px 12px 14px 52px!important;height:min(425px,52dvh)!important;max-height:none!important;font:18px/34px \"List Review\",Arial,sans-serif!important;caret-color:#00867e}\n#printBlockMenu .rxRail{position:absolute;left:10px;top:0;width:32px}\n#printBlockMenu.tlDialog .rxBox .rxRail button{position:absolute;display:grid;place-items:center;min-height:28px!important;min-width:28px!important;height:28px!important;padding:0 3px!important;border-radius:20px!important;color:var(--green)!important;border:2px solid #00867e!important}\n#printBlockMenu .rxRail .rxAdd{opacity:0}\n#printBlockMenu .rxRail .rxAdd:is(:hover,:focus-visible){opacity:1}\n#printBlockMenu .rxPanel:not(:empty){margin-top:12px;overflow-wrap:anywhere}\n#printBlockMenu .rxFont{display:flex;border:1px solid #c5d5db;border-radius:9px;overflow:hidden}\n#printBlockMenu.tlDialog .thd .rxFont button{min-width:0!important;border:0!important;padding:4px 10px!important;border-radius:0!important}\n#printBlockMenu.tlDialog .thd .rxFont button:nth-child(2){border-inline:1px solid #c5d5db!important}\n@media(max-width:480px){#printBlockMenu.tlDialog .thd .rxFont button{padding:4px!important}#printBlockMenu .thd:has(.rxFont) span{display:none}#printBlockMenu .rxPanel .tline{flex-wrap:wrap}}\n";
+    // The preview edits both step-4 sources as a single, isolated draft.
+    function therapySheet(b){
+      const admission=getFormData().admissionDate;
+      const body=E('article'),box=E('article','rxBox'),rail=E('article','rxRail'),pad=E('textarea','rxPad'),panel=E('article','rxPanel');
+      pad.wrap='off';pad.addEventListener('paste',e=>e.stopPropagation());pad.spellcheck=false;pad.setAttribute('aria-label','Terapija, jedan lijek po retku');
+      const toolbar=E('article','rxFont'),size=bt('',()=>reset.click());
+      size.title='Vrati zadanu veličinu slova';
+      toolbar.append(minus,size,plus);
+      draft.fontUpdate=()=>size.textContent=input.value+' pt';
+      draft.fontUpdate();
+      box.append(pad,rail);body.append(box,panel,feedback);
+      frame(menu,'Terapija','pill',body,bt('',load),cancel,apply);
+      menu.querySelector('.tx').before(toolbar);
+      const drug=t=>t.trim().toLowerCase().split(/[\s,;]+/)[0];
+      const known=new Set([...ANTIMICROBIAL_KEYWORDS,'ceftriaxone','cefazolin','cefepim','ceftazidim','cefotaksim','ertapenem','imipenem','gentamicin','amikacin','klindamicin','ampicilin','flukloksacilin','moksifloksacin','flukonazol','aciklovir','klavocin','tazocin','sumamed']);
+      let rows=[],opened=-1;
+      function load(){
+        rows=antimicrobialCourses.map(c=>({text:c.text,c:{...c}}));
+        for(const text of draft.initial.split('\n'))if(text.trim())rows.push({text,c:null});
+        pad.value=rows.map(r=>r.text).join('\n');
+        input.value=String(b.size);draft.fontUpdate();feedback.textContent='';
+        closeDay();draw();pad.focus();
+      }
+      function closeDay(){opened=-1;panel.replaceChildren()}
+      function draw(){
+        rail.replaceChildren();
+        rows.forEach(({text,c},i)=>{
+          if(!text.trim())return;
+          const day=c&&courseDay(c,admission).day;
+          const mark=bt(c?String(day||'?'):'+',()=>openDay(i),c?'rxDay':'rxAdd');
+          mark.title=(c?'Uredi dan terapije':'Označi kao antimikrobni lijek')+' · '+text;
+          mark.setAttribute('aria-label',mark.title);
+          mark.style.top=(17+i*34)+'px';rail.append(mark);
+        });
+        pad.onscroll();
+      }
+      pad.onscroll=()=>rail.style.transform='translateY('+(-pad.scrollTop)+'px)';
+      function openDay(i){
+        closeDay();opened=i;
+        const row=rows[i],c=row.c||{start:'',manual:null,forDate:admission};
+        const line=E('section','tline'),name=E('strong','',row.text);
+        panel.append(name,line);
+        const start=fld(line,'Početak terapije',c.start,()=>{},'date');
+        const manual=fld(line,'Dan na prijemu',c.manual??'',()=>{},'number');
+        start.max=admission;manual.min='1';manual.step='1';
+        const read=()=>({text:row.text.trim(),start:start.value,manual:manual.value===''?null:Number(manual.value),forDate:admission});
+        function hint(){manual.placeholder=String(courseDay({...read(),manual:null},admission).day||'Auto')}
+        start.oninput=()=>{manual.value='';hint();row.c=read()};hint();
+        manual.oninput=()=>{row.c=read()};
+        const done=()=>{feedback.textContent='';closeDay();draw();pad.focus({preventScroll:true})};
+        panel.confirm=()=>{
+          const next=read(),error=courseDay(next,admission).error;
+          if(error||manual.validity.badInput){feedback.textContent=error||'Provjerite dan terapije.';manual.focus();return false}
+          row.c=next;done();return true;
+        };
+        line.append(bt('Bez broja',()=>{row.c=null;done()}),bt('U redu',panel.confirm));
+        panel.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();panel.confirm()}};
+        manual.focus();manual.select();
+      }
+      pad.oninput=()=>{
+        closeDay();feedback.textContent='';
+        // Reserve exact matches before matching a changed dose by medicine name.
+        const old=rows.slice(),texts=pad.value.split('\n');
+        function take(test){const j=old.findIndex(test);return j<0?null:old.splice(j,1)[0]}
+        rows=texts.map(t=>take(r=>r.text.trim()===t.trim()));
+        texts.forEach((text,i)=>{
+          const key=drug(text);
+          const prior=rows[i]||take(r=>drug(r.text)===key);
+          rows[i]={text,c:prior?prior.c:known.has(key)?{start:'',manual:null,forDate:admission}:null};
+        });
+        draw();
+      };
+      pad.onkeydown=e=>{
+        if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();apply.click();return}
+        if(!e.altKey||!['ArrowUp','ArrowDown'].includes(e.key))return;
+        e.preventDefault();
+        const i=pad.value.slice(0,pad.selectionStart).split('\n').length-1,j=i+(e.key==='ArrowUp'?-1:1);
+        if(!rows[j])return;
+        rows.splice(j,0,rows.splice(i,1)[0]);pad.value=rows.map(r=>r.text).join('\n');
+        const pos=rows.slice(0,j).reduce((n,r)=>n+r.text.length+1,0);
+        pad.setSelectionRange(pos,pos+rows[j].text.length);closeDay();draw();
+      };
+      draft.readTherapy=()=>{
+        if(opened>=0&&!panel.confirm())return false;
+        const next=[],plain=[];
+        for(const [i,row] of rows.entries()){
+          const text=row.text.trim();if(!text)continue;
+          if(!row.c){plain.push(text);continue}
+          const error=courseDay(row.c,admission).error;
+          if(error){openDay(i);feedback.textContent=error;return false}
+          if(text.length>500){feedback.textContent='Antimikrobni lijek može imati najviše 500 znakova.';return false}
+          next.push({...row.c,text});
+        }
+        if(next.length>100||plain.length>200){feedback.textContent='Previše redaka terapije.';return false}
+        draft.nextCourses=next;editor.value=plain.join('\n');return true;
+      };
+      load();
+    }
     function modern(b){
+      if(b.key==='therapy')return therapySheet(b);
       const k=b.key,id=draft.id,body=E('article'),slot=E('article');
       const sample=b.options.hemoculture||b.options.urineCulture||b.options.afterUrine;
       const names={dates:'Datum prijema',hospitalDays:'Dan liječenja',patientHeader:'Podaci o pacijentu',supplementIdentity:'Podaci o pacijentu',patientOriginBox:'Odakle dolazi pacijent',radiologyDays:'Radiološki nalazi',therapy:'Terapija',followUpControlDays:'Kontrolni pregled',microbiology:sample?'Mikrobiološki uzorci':'Mikrobiološki nalaz'};
@@ -34682,13 +34797,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
           values.forEach((v,i)=>{
             const r=E('section','tline');list.append(r);r.append(grip(r,reorder));
             let field;
-            if(k==='therapy'){
-              const match=v.match(/^(.+?)\s+((?:\d|s\.c\.|i\.v\.|p\.o\.|tbl\b|pp\b).*)$/i);
-              let drug=match?match[1]:v,dose=match?match[2]:'';
-              const join=()=>{values[i]=[drug,dose].filter(Boolean).join(' ');save()};
-              field=fld(r,'Lijek '+(i+1),drug,t=>{drug=t;join()});
-              fld(r,'Doza i način primjene',dose,t=>{dose=t;join()}).parentNode.style.flex='1.8';
-            }else field=fld(r,(dg?'Dijagnoza ':'Lijek ')+(i+1),v,t=>{values[i]=t;save()});
+            field=fld(r,(dg?'Dijagnoza ':'Lijek ')+(i+1),v,t=>{values[i]=t;save()});
             field.onkeydown=e=>{if(e.altKey&&['ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();reorder(i,i+(e.key==='ArrowUp'?-1:1))}};
             const del=bt('×',()=>{values.splice(i,1);save();paint()});del.setAttribute('aria-label','Ukloni redak '+(i+1));
             r.append(del);
@@ -34746,7 +34855,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
             }
             draft.fields.at(-3).el.focus();
           },'add'),E('p','hint','Sažetak za listu'));addText();
-        }else if(['therapy','ohbpTherapyBox','diagnosis','vitalSignsDays','radiologyDays'].includes(k)){
+        }else if(['ohbpTherapyBox','diagnosis','vitalSignsDays','radiologyDays'].includes(k)){
           const main=k==='vitalSignsDays'?vitals:k==='radiologyDays'?radiology:lines;
           tabs(body,['Polja','Tekst'], 'Polja',v=>{slot.replaceChildren();if(v==='Tekst')addText();else main()});
           main();
@@ -34845,6 +34954,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         hospitalDayDraft=null;cacheKey='';wizard.manual.add('hospitalDayStart');
         hide();onFormChanged();els.labRaw.dispatchEvent(new Event('labReviewEdit'));return;
       }
+      if(draft.readTherapy&&!draft.readTherapy())return;
       commitSource(b,requested);
     };
     cancel.onclick=hide;menu.addEventListener('cancel',event=>{event.preventDefault();hide();});
@@ -34855,7 +34965,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     input.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();change(input.value);}});
     minus.onclick=()=>change(Number(input.value)-.5);plus.onclick=()=>change(Number(input.value)+.5);reset.onclick=()=>change(null,true);close.onclick=hide;
     previewStage.addEventListener('click',event=>{const canvas=event.target.closest('canvas');if(!canvas)return;ensure();const r=canvas.getBoundingClientRect(),x=(event.clientX-r.left)*1754/r.width,y=(event.clientY-r.top)*1241/r.height;
-      const b=documents[screenPreviewIndex]?.result.blocks.find(b=>x>=b.rect.x&&x<=b.rect.x+b.rect.width&&y>=b.rect.y&&y<=b.rect.y+b.rect.height);if(b?.entries && y<b.field.y+b.coursesHeight)openCourses();else if(b)show(b);else hide();});
+      const b=documents[screenPreviewIndex]?.result.blocks.find(b=>x>=b.rect.x&&x<=b.rect.x+b.rect.width&&y>=b.rect.y&&y<=b.rect.y+b.rect.height);if(b)show(b);else hide();});
     document.addEventListener('keydown',event=>{if(courseDialog.open){if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();courseDialog.close();return;}if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='p')event.preventDefault();return;}if(event.key==='Escape'&&!menu.hidden){event.preventDefault();event.stopImmediatePropagation();hide();}if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='p'){event.preventDefault();if(!menu.hidden){feedback.textContent='Prije ispisa odaberite Primijeni ili Odustani.';return;}printPages();}},true);
     addEventListener('resize',position);previewStage.addEventListener('scroll',position);document.getElementById('wizardPreviewZoom').addEventListener('change',position);
     // One entry point replaces the former grouped pixel controls, including inline Aa buttons.
