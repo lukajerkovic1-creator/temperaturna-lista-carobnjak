@@ -9951,7 +9951,7 @@ Primjer 3..."></textarea>
   // ============================================================
   // VERZIJA APLIKACIJE — jedini izvor istine
   // ============================================================
-  const APP_VERSION = '0.10.32';
+  const APP_VERSION = '0.10.33';
   const APP_BUILD_SHA = 'dec140eed285';
   const PARSER_VERSION = 'temperaturna-lista-parser-v2';
   const PARSER_PROVENANCE_SCHEMA = 'temperaturna-lista-parser-provenance-v1';
@@ -31864,14 +31864,25 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
   const wizardTitles = ['Zalijepi OHBP nalaz','Osnovni podaci','Dijagnoze','Terapija','Laboratorijski nalazi','Radiološki nalazi','Vitalni parametri','Mikrobiologija','Kontrola','Pregled i ispis'];
   const wizardFontKeys = ['microbiology','patientHeader','dates','hospitalDays','patientOriginBox','diagnosis','therapy','ohbpTherapyBox','allergiesBox','labBox1Days','labBox2Days','labBox3Days','labBox4Days','radiologyDays','vitalSignsDays','followUpControlDays'];
   let wizardFonts = {};
-  const wizardExtraKeys = ['radiologyOriginal','radiologySuggestion','sectionFonts','firstName','lastName','wizardSource','wizardParsedSource','microbiologyEnabled','microbiologyResults'];
+  function pairedNegative(rows){
+    if(rows.length!==2 || !rows[0].date || rows[0].date!==rows[1].date ||
+      !rows.every(r=>/^negativan( \(anamnestički\))?\.?$/i.test(r.result.trim())))return '';
+    const names=rows.map(r=>r.sample.trim().toLowerCase());
+    const date=parseCroatianDateToIso(rows[0].date);
+    if(!date || !names.includes('sars-cov-2') || !names.includes('influenca'))return '';
+    return rows[0].date.replace(/\s*\d{4}\.?$/,'')+' COVID i gripa neg.';
+  }
+  function invalidateMicroSummary(){
+    wizard.microbiologySummary='';wizard.microbiologySuggestion='';
+  }
+  const wizardExtraKeys = ['microbiologySummary','microbiologySuggestion','radiologyOriginal','radiologySuggestion','sectionFonts','firstName','lastName','wizardSource','wizardParsedSource','microbiologyEnabled','microbiologyResults'];
   const originalGetFormData = getFormData;
   getFormData = function () {
     const data = originalGetFormData();
-    return Object.assign(data, { radiologyOriginal:wizard.radiologyOriginal||'', radiologySuggestion:wizard.radiologySuggestion||'', sectionFonts:{...wizardFonts}, firstName: wizard.firstName, lastName: wizard.lastName, wizardSource: wizard.source, wizardParsedSource: wizard.parsedSource, microbiologyEnabled: wizard.microbiologyEnabled, microbiologyResults: wizard.microbiologyResults.map(row => ({...row})) });
+    return Object.assign(data, { microbiologySuggestion:wizard.microbiologySuggestion||'',microbiologySummary:wizard.microbiologySummary||'',radiologyOriginal:wizard.radiologyOriginal||'', radiologySuggestion:wizard.radiologySuggestion||'', sectionFonts:{...wizardFonts}, firstName: wizard.firstName, lastName: wizard.lastName, wizardSource: wizard.source, wizardParsedSource: wizard.parsedSource, microbiologyEnabled: wizard.microbiologyEnabled, microbiologyResults: wizard.microbiologyResults.map(row => ({...row})) });
   };
   const originalGetEmptyPatientData = getEmptyPatientData;
-  getEmptyPatientData = function () { return {...originalGetEmptyPatientData(), radiologyOriginal:'', radiologySuggestion:'', showFollowUpControlOnList:false, antimicrobialCourses:[], sectionFonts:{}, firstName:'', lastName:'', wizardSource:'', wizardParsedSource:'', microbiologyEnabled:false, microbiologyResults:[]}; };
+  getEmptyPatientData = function () { return {...originalGetEmptyPatientData(), microbiologySummary:'',microbiologySuggestion:'',radiologyOriginal:'', radiologySuggestion:'', showFollowUpControlOnList:false, antimicrobialCourses:[], sectionFonts:{}, firstName:'', lastName:'', wizardSource:'', wizardParsedSource:'', microbiologyEnabled:false, microbiologyResults:[]}; };
   isPatientDataDifferentFromEmpty = function (data = {}) {
     const empty = getEmptyPatientData();
     return Object.keys(empty).some(key => key !== 'patientMode' && JSON.stringify(data[key] ?? empty[key]) !== JSON.stringify(empty[key]));
@@ -31894,6 +31905,8 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     wizard.source = data.wizardSource || ''; wizard.parsedSource = data.wizardParsedSource || '';
     wizard.microbiologyEnabled = data.microbiologyEnabled === true;
     wizard.microbiologyResults = (data.microbiologyResults || []).map(row => ({...row}));
+    wizard.microbiologySuggestion=data.microbiologySuggestion||pairedNegative(wizard.microbiologyResults);
+    wizard.microbiologySummary=data.microbiologySummary||'';
     wizard.manual = new Set(Object.keys(data).filter(key => typeof data[key] === 'string' && data[key]));
     originalSetFormData(data);
     if (typeof data.therapy === 'string') { els.therapy.value = data.therapy; syncTherapyEditorFromTextarea(); }
@@ -31918,7 +31931,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       if (!isPlainJsonObject(candidate.sectionFonts) || Object.entries(candidate.sectionFonts).some(([key,value])=>!wizardFontKeys.includes(key) || !Number.isInteger(value) || value<10 || value>40)) result.errors.push('Neispravne veličine fonta.');
       else extras.sectionFonts={...candidate.sectionFonts};
     }
-    for (const [key,limit] of Object.entries({radiologySuggestion:12000,radiologyOriginal:12000,firstName:120,lastName:120,wizardSource:100000,wizardParsedSource:100000})) {
+    for (const [key,limit] of Object.entries({microbiologySuggestion:1200,microbiologySummary:1200,radiologySuggestion:12000,radiologyOriginal:12000,firstName:120,lastName:120,wizardSource:100000,wizardParsedSource:100000})) {
       if (candidate[key] === undefined) continue;
       if (typeof candidate[key] !== 'string' || candidate[key].length > limit) result.errors.push(`Neispravna vrijednost polja ${key}.`);
       else extras[key] = candidate[key];
@@ -32029,7 +32042,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       el.setAttribute('aria-invalid',message ? 'true':'false');
     }
   }
-  function wizardChanged(key) { wizard.manual.add(key); onFormChanged(); wizardValidate(); }
+  function wizardChanged(key) { if(key==='microbiologyResults')invalidateMicroSummary(); wizard.manual.add(key); onFormChanged(); wizardValidate(); }
   function wizardRenderMicro() {
     const parent = document.getElementById('wizardMicroRows'); parent.replaceChildren();
     wizard.microbiologyResults.forEach((row,index) => {
@@ -33926,8 +33939,8 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
           const rows=data.microbiologyResults.filter(r=>
             /bris|sars[ -]?cov|covid|influenc|grip[aeu]|\bRSV\b|streptokok.*(?:grl|ždrijel)/i.test(r.sample)
             && r.result.trim() && r.sample.length+r.result.length<=110);
-          if(rows.length){
-            const text=rows.slice(0,4).map(r=>[r.date,r.sample.trim()+':',r.result.trim()].filter(Boolean).join(' ')).join('\n');
+          if(data.microbiologyResults.length && (rows.length||data.microbiologySummary)){
+            const text=data.microbiologySummary||rows.slice(0,4).map(r=>[r.date,r.sample.trim()+':',r.result.trim()].filter(Boolean).join(' ')).join('\n');
             documents[0].source.push({id:'1:microbiology:side',key:'microbiology',text,
               base:{x:SCANNED_FORM.newX[3+model.admissionDayIndex]||SCANNED_FORM.newX[3],textAlign:'left',visible:true},
               options:{sideSwab:true},defaultSize:9.5});
@@ -34129,7 +34142,16 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       #radiologyProposal button:first-of-type{background:#126f90;color:white;margin-right:8px}
       #printBlockMenu:has(#radiologyProposal:not([hidden]))>textarea{height:clamp(150px,23vh,225px)}
     `;
+    function microDirty(){
+      return draft.fields.some(f=>f.el.value!==f.original);
+    }
     function offerShort(){
+      if(draft?.micro){
+        const short=wizard.microbiologySuggestion;
+        proposal.hidden=!short || microDirty() || !editor.hidden;
+        summaryText.textContent=proposal.hidden?'':short;
+        return;
+      }
       const original=wizard.radiologyOriginal||'', short=wizard.radiologySuggestion||'';
       const valid=draft?.id==='radiologyRaw' && original && short.trim() && short!==original &&
         draft.initial===original && editor.value===original;
@@ -34137,7 +34159,20 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       summaryText.textContent=valid?short:'';
     }
     editor.addEventListener('input',offerShort);
+    extraFields.addEventListener('input',()=>{if(draft?.micro)offerShort();});
+    function setMicroDraft(value){
+      editor.value=value;
+      editor.hidden=!value;
+      editor.style.display=value?'block':'none';
+      offerShort();
+    }
     function useShort(save){
+      if(draft?.micro && !proposal.hidden && !microDirty()){
+        setMicroDraft(wizard.microbiologySuggestion);
+        if(save)apply.click();
+        else{editor.focus();feedback.textContent='Uredite sažetak pa odaberite Primijeni.';}
+        return;
+      }
       if(proposal.hidden||draft?.id!=='radiologyRaw'||els.radiologyRaw.value!==draft.initial)return;
       editor.value=wizard.radiologySuggestion;
       offerShort();
@@ -34193,7 +34228,20 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       if(!hospitalDayDraft)savedLabel.textContent=fields.length||id?
         'Primijeni ažurira podatke u obrascu i na svim stranicama liste. Odustani odbacuje izmjene.':
         'Za ovaj element moguće je mijenjati veličinu slova.';
-      if(editor.hidden)fields[0]?.el.focus();
+      draft.micro=key==='microbiology' && !isSample;
+      editor.style.removeProperty('height');
+      if(draft.micro){
+        extraFields.before(proposal);
+        proposal.after(editor);
+        editor.style.height='150px';
+        draft.initial=wizard.microbiologySummary||'';
+        setMicroDraft(draft.initial);
+        savedLabel.textContent='Sažetak se prikazuje na prvoj stranici. Cjeloviti nalazi ostaju u nastavku. Izmjena izvornog nalaza uklanja sažetak.';
+      }else{
+        extraFields.after(editor);
+        editor.after(proposal);
+      }
+      if(editor.hidden && (!draft.micro || proposal.hidden))fields[0]?.el.focus();
     }
     function commitSource(b,requested){
       const {fields,id,prefix,initial}=draft;
@@ -34218,7 +34266,10 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         changes.set(id,raw);
       }
       const applied=Math.round(requested*2)/2;
-      const changed=changes.size||microChanged;
+      const summary=draft.micro?editor.value.trim():'';
+      if(draft.micro && !microChanged && summary.length>1200){feedback.textContent='Sažetak može imati najviše 1200 znakova.';return;}
+      const summaryChanged=draft.micro && summary!==draft.initial;
+      const changed=changes.size||microChanged||summaryChanged;
       const pageIndex=screenPreviewIndex;
       if(changed){
         // Remove stale copies of the edited field, including continuation pages.
@@ -34233,7 +34284,8 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
           }
           changes.set('fullName',[wizard.firstName,wizard.lastName].filter(Boolean).join(' '));
         }
-        if(microChanged){wizard.microbiologyResults=samples;wizardRenderMicro();wizard.manual.add('microbiologyResults');}
+        if(summaryChanged)wizard.microbiologySummary=summary;
+        if(microChanged){invalidateMicroSummary();wizard.microbiologyResults=samples;wizardRenderMicro();wizard.manual.add('microbiologyResults');}
         for(const [k,v] of changes){
           const field=els[k];
           if(typeof v==='boolean')field.checked=v;else field.value=v;
@@ -34263,7 +34315,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       menu.hidden=false;title.textContent=labels[block.key]||block.key;
       input.min=String(minimumPt(block.key));input.value=String(block.size);editor.value=block.text;updateEditorFont();
       savedLabel.textContent=hospitalDayDraft?'Upišite broj dana. Svi dani u pregledu odmah se prilagođavaju. Primijeni sprema promjenu; Odustani vraća prethodni niz.':'Uređujete ovaj blok na listi. Nakon primjene odaberite Spremi na računalo za spremanje u datoteku pacijenta.';
-      prepareSource(block);offerShort();if(!menu.open)menu.showModal();refreshScreenPreview();(editor.hidden?extraFields.querySelector("input,textarea"):editor)?.focus();
+      prepareSource(block);offerShort();if(!menu.open)menu.showModal();refreshScreenPreview();(draft.micro&&!proposal.hidden?acceptShort:editor.hidden?extraFields.querySelector("input,textarea"):editor)?.focus();
     }
     function hide(){
       if(hospitalDayDraft){cacheKey='';hospitalDayDraft=null;}draft=null;extraFields.replaceChildren();
@@ -34315,7 +34367,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       commitSource(b,requested);
     };
     cancel.onclick=hide;menu.addEventListener('cancel',event=>{event.preventDefault();hide();});
-    restore.onclick=()=>{const b=active();if(b){editor.value=(draft.id==='radiologyRaw' && wizard.radiologyOriginal)||draft.initial;offerShort();for(const {el,original} of draft.fields){if(el.type==="checkbox")el.checked=original;else el.value=original;}feedback.textContent='Izvorni tekst je vraćen u uređivač. Odaberite Primijeni za potvrdu.';}};
+    restore.onclick=()=>{const b=active();if(b){editor.value=(draft.id==='radiologyRaw' && wizard.radiologyOriginal)||draft.initial;offerShort();for(const {el,original} of draft.fields){if(el.type==="checkbox")el.checked=original;else el.value=original;}if(draft.micro)setMicroDraft('');feedback.textContent='Izvorni tekst je vraćen u uređivač. Odaberite Primijeni za potvrdu.';}};
     editor.addEventListener('keydown',event=>{if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();apply.click();}});
     // Font controls change the draft; Apply commits text and typography together.
     input.addEventListener('change',()=>change(input.value));
