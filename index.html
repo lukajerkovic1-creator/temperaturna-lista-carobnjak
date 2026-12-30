@@ -9951,7 +9951,7 @@ Primjer 3..."></textarea>
   // ============================================================
   // VERZIJA APLIKACIJE — jedini izvor istine
   // ============================================================
-  const APP_VERSION = '0.10.37';
+  const APP_VERSION = '0.10.38';
   const APP_BUILD_SHA = 'dec140eed285';
   const PARSER_VERSION = 'temperaturna-lista-parser-v2';
   const PARSER_PROVENANCE_SCHEMA = 'temperaturna-lista-parser-provenance-v1';
@@ -10031,7 +10031,7 @@ Primjer 3..."></textarea>
   });
 
   // Sync into <title> and footer-note immediately at startup
-  document.title = `Temperaturna lista – offline ${APP_VERSION} · TL-1230.5`;
+  document.title = `Temperaturna lista – offline ${APP_VERSION} · TL-1230.6`;
   const _vNote = document.getElementById('appVersionNote');
   if (_vNote) _vNote.textContent = `Verzija: ${APP_VERSION} · build ${APP_BUILD_SHA}. ${_vNote.textContent}`;
 
@@ -32111,6 +32111,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       const merged = {...current,...updates,wizardSource:source,wizardParsedSource:source};
       if (updates.fullName && updates.fullName !== current.fullName) { delete merged.firstName; delete merged.lastName; }
       if((updates.fullName && updates.fullName!==current.fullName)||(updates.birthYear && updates.birthYear!==current.birthYear))merged.antimicrobialCourses=[];
+      if(updates.radiologyRaw!==undefined&&updates.radiologyRaw!==current.radiologyRaw){merged.radiologyOriginal='';merged.radiologySuggestion=''}
       if (updates.therapy) { delete merged.therapyEntries; delete merged.therapyEntriesLegacyBackup; }
       if (updates.followUpControl || updates.followUpControlDate) merged.showFollowUpControlOnList = true;
       setFormData(merged); wizard.manual = manual; wizard.visited = Math.max(visited,1);
@@ -32994,6 +32995,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       date:'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2M3 10h18M8 3v4m8-4v4M8 15h3',
       pulse:'M2 12h5l3-9 4 18 3-9h5',
       pin:'M12 22S4 15 4 10a8 8 0 0 1 16 0c0 5-8 12-8 12M15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+      lungs:'M10 3v7l-4 4m8-11v7l4 4M8 7C5 6 1 17 3 20q2 2 6-1l1-5M16 7c3-1 7 10 5 13q-2 2-6-1l-1-5',
       scan:'M12 2v8m0 0-5 5m5-5 5 5M9 8C7 3 1 14 2 20q1 3 7-1V8m6 0c2-5 8 6 7 12q-1 3-7-1V8',
       micro:'M4 12a8 8 0 1 1 16 0 8 8 0 1 1-16 0M12 1v3m0 16v3M1 12h3m16 0h3M9 10h1m4 4h1m-6 1h.5M14 9h1',
       file:'M6 3h9l4 4v14H5V3h1M9 11h6m-6 5h6M14 3v5h5'};
@@ -33446,7 +33448,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       if(!cancelled&&last.moved&&!last.error){saveMove({...placed,[chosen]:last.pos});return;}
       paint(previewStage.querySelector('canvas'),here(),false,true);drawSelection();outline();
       if(last.error&&!cancelled)control('layoutPick').textContent=last.error+' · pomak otkazan';
-      if(!cancelled&&!last.moved&&(!last.handle||b.options.samples)){
+      if(!cancelled&&!last.moved&&(!last.handle||b.options.samples||b.key==='radiologyDays')){
         show(b);
       }
     }
@@ -34671,10 +34673,6 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
           const [i,prop]=k.split('-');while(samples.length<=Number(i))samples.push({date:'',sample:'',result:''});samples[i][prop]=value;microChanged=true;
         }else changes.set(k,value);
       }
-      const rtgDate=menu.querySelector('[data-rtg-date]');
-      if(rtgDate && rtgDate.value.trim() && !parseCroatianDateToIso(rtgDate.value)){
-        feedback.textContent='Provjerite datum radiološkog nalaza.';rtgDate.focus();return;
-      }
       if(id==='radiologyRaw' && !editor.value.trim()){feedback.textContent='Unesite nalaz ili odaberite Odustani.';return;}
       if(id&&editor.value!==initial){
         const raw=prefix?editor.value.replace(/^Th\.\s*OHBP:\s*/i,''):editor.value;
@@ -34684,6 +34682,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       const applied=Math.round(requested*2)/2;
       const summary=draft.micro?editor.value.trim():'';
       if(draft.micro && !microChanged && summary.length>1200){feedback.textContent='Sažetak može imati najviše 1200 znakova.';return;}
+      if(draft.rtgSource)wizard.radiologyOriginal=draft.rtgSource;
       const summaryChanged=draft.micro && summary!==draft.initial;
       const coursesChanged=draft.nextCourses && JSON.stringify(antimicrobialCourses)!==JSON.stringify(draft.nextCourses);
       if(coursesChanged){
@@ -34823,7 +34822,88 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       };
       load();
     }
+    tlStyle.textContent+="#printBlockMenu.tlDialog .rtSheet h3{color:var(--green);font:700 18px/1.3 \"List Review\",Arial;margin:13px 0 7px}\n#printBlockMenu .rtDate{display:flex;align-items:center;color:var(--green);gap:8px}\n#printBlockMenu .rtDate i{display:flex}\n#printBlockMenu.tlDialog .rtDate input[type=text]{min-height:28px!important;padding:2px!important;font:700 18px \"List Review\",Arial!important;border:0!important;width:144px!important}\n#printBlockMenu .rtOriginal{background:#edf3f7;border-radius:10px;padding:13px 15px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:24dvh;overflow:auto;font:16px/1.42 \"List Review\",Arial}\n#printBlockMenu .rtQuestion{display:block;font:700 18px/1.3 \"List Review\",Arial;margin:18px 0 9px}\n#printBlockMenu.tlDialog .rtSheet label.rtOption{display:flex;align-items:center;gap:11px;margin:0;padding:4px 0;font:400 17px/1.35 \"List Review\",Arial!important;cursor:pointer;overflow-wrap:anywhere;color:var(--ink)}\n#printBlockMenu.tlDialog .rtSheet label.rtOption input[type=radio]{appearance:auto!important;accent-color:var(--green);padding:0!important;margin:0!important;min-height:19px!important;width:19px!important;height:19px!important;flex:none}\n#printBlockMenu .rtOption input:checked+span{color:var(--green);font-weight:700}\n#printBlockMenu.tlDialog .rtSheet textarea.rtPrint{border:1.5px solid #008d83!important;box-shadow:0 0 0 3px #008d8312;caret-color:#008d83;font:17px/1.4 \"List Review\",Arial!important;min-height:80px!important;field-sizing:content;max-height:23dvh}\n#printBlockMenu .rtSheet small:empty{display:none}\n";
+    // Only offer the normal shortcut for a complete match to a normal chest report.
+    // Unknown sentences, qualifications and additional studies must fail closed.
+    function normalChestReport(text){
+      const t=text.toLowerCase().replace(/\s+/g,' ').trim();
+      const header=/^rtg (?:srca i )?pluća(?: u krevetu)?\s*[:–-]?\s*/;
+      if(!header.test(t))return false;
+      const body=t.replace(header,'');
+      if(/^(?:uredan (?:rtg )?nalaz|nalaz uredan|b\.\s*o\.?)\.?$/.test(body))return true;
+      const phrases=[
+        /^(?:na sumacijskoj snimci srca i pluća )?sjena srca je (?:dobi )?primjerene veličine i oblika$/,
+        /^hilovaskularni rasplet je uredan$/,
+        /^uredna je prozračnost plućnog parenhima bez (?:akutnih )?zastojnih promjena (?:ili|i) (?:formiranog )?upalnog infiltrata$/,
+        /^kupole ošita su uredno svedene i položene$/,
+        /^pleuralnog izljeva (?:ili|i) pneumotoraksa se ne vidi$/
+      ];
+      const lines=body.split('.').map(v=>v.trim()).filter(Boolean);
+      return lines.length===phrases.length&&phrases.every(re=>lines.some(v=>re.test(v)));
+    }
+    function radiologySheet(b){
+      const original=wizard.radiologyOriginal||draft.initial;
+      const multi=[original,draft.initial].some(t=>(t.match(/(?:\d{1,2}\.\d{1,2}\.\d{4}|\d{4}-\d\d-\d\d)/g)||[]).length>1);
+      const split=t=>{
+        const m=!multi&&t.match(/^\s*(\d{1,2}\.\d{1,2}\.\d{4}\.?|\d{4}-\d\d-\d\d)([ T]+(?:u )?\d\d?:\d\d(?::\d\d)?[ \t]*h?)?\s*(?:[:–—-]\s*)?/);
+        return {date:m?.[1]||'',time:m?.[2]||'',prefix:m?.[0]||'',text:t.slice(m?.[0].length||0)};
+      };
+      const src=split(original),now=split(draft.initial),given=split(wizard.radiologySuggestion||'');
+      const normal='RTG pluća b.o.';
+      const candidate=given.text.trim();
+      const safe=normalChestReport(src.text)&&(now.text===src.text||now.text.trim()===normal);
+      const suggestion=multi?'':safe?normal:
+        (candidate&&!/\bb\s*\.?\s*o\b/i.test(candidate)&&candidate!==src.text?candidate:'');
+      const body=E('article','rtSheet'),toolbar=E('article','rxFont'),pt=bt('',()=>reset.click());
+      toolbar.append(minus,pt,plus);pt.title='Vrati zadanu veličinu slova';
+      draft.fontUpdate=()=>pt.textContent=input.value.replace('.',',')+' pt';draft.fontUpdate();
+      const date=E('input'),line=E('article','rtDate');
+      date.type='text';date.value=now.date;date.setAttribute('aria-label','Datum nalaza');
+      date.placeholder='dd.mm.gggg.';
+      const icon=E('i');
+      icon.innerHTML='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 11h18"/></svg>';
+      line.append(icon,date);if(!multi)body.append(line);
+      const preview=E('article','rtOriginal',src.text.replace(/([a-zčćžđš])\.(?=[A-ZČĆŽĐŠ])/g,'$1. '));
+      body.append(E('h3','','Izvorni nalaz'),preview,E('b','rtQuestion','Što ispisati na temperaturnoj listi?'));
+      const area=E('textarea','rtPrint'),choices=new Map();
+      area.setAttribute('aria-label','Nalaz za ispis');area.rows=3;
+      const short=suggestion&&now.text.trim()===suggestion;
+      const initial=short?'brief':now.text!==src.text?'own':
+        suggestion&&!wizard.radiologyOriginal?'brief':'full';
+      let custom=initial==='own'?now.text:null;
+      function choose(key){
+        choices.get(key).checked=true;
+        if(key==='own'&&custom===null)custom=area.value;
+        area.value=key==='own'?custom:key==='brief'?suggestion:src.text;
+        if(key==='own'){area.focus();area.select()}
+      }
+      function option(key,text){
+        const label=E('label','rtOption'),radio=E('input');
+        radio.type='radio';radio.name='rtgPrintChoice';radio.value=key;radio.onchange=()=>choose(key);
+        choices.set(key,radio);label.append(radio,E('span','',text));body.append(label);
+      }
+      if(suggestion)option('brief',suggestion);
+      option('full','Cijeli izvorni nalaz');option('own','Vlastiti tekst');
+      area.oninput=()=>{custom=area.value;choices.get('own').checked=true};
+      area.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();apply.click()}};
+      body.append(E('h3','','Nalaz za ispis'),area,feedback);
+      const revert=()=>{date.value=src.date||now.date;choose('full');input.value=String(b.size);draft.fontUpdate();feedback.textContent=''};
+      frame(menu,'Radiološki nalazi','lungs',body,bt('',revert),cancel,apply);
+      menu.querySelector('.tx').before(toolbar);choose(initial);
+      draft.readRtg=()=>{
+        if(els.radiologyRaw.value!==draft.initial){feedback.textContent='Nalaz je u međuvremenu izmijenjen. Otvorite ga ponovno.';return false}
+        const d=date.value.trim();
+        if((now.date&&!d)||(d&&!(isValidIsoDateOnly(d)||(/^\d{1,2}\.\d{1,2}\.\d{4}\.?$/.test(d)&&parseCroatianDateToIso(d))))){feedback.textContent='Provjerite datum nalaza.';date.focus();return false}
+        if(!area.value.trim()){feedback.textContent='Unesite nalaz za ispis.';area.focus();return false}
+        const prefix=d===now.date?now.prefix:d?d+now.time+'\n':'';
+        editor.value=prefix+area.value;
+        if(editor.value.length>12000){feedback.textContent='Nalaz može imati najviše 12 000 znakova.';return false}
+        draft.rtgSource=original;
+        return true;
+      };
+    }
     function modern(b){
+      if(b.key==='radiologyDays')return radiologySheet(b);
       if(b.key==='therapy')return therapySheet(b);
       const k=b.key,id=draft.id,body=E('article'),slot=E('article');
       const sample=b.options.hemoculture||b.options.urineCulture||b.options.afterUrine;
@@ -34879,21 +34959,6 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
           if(part)part.field=field;else additions.push({a,z,field});
         }
       }
-      function radiology(){
-        const raw=editor.value;
-        const m=raw.match(/^(\d{1,2}\.\d{1,2}\.\d{4}\.?)([ \t]*\d{1,2}:\d\d(?::\d\d)?)?\s*/);
-        let date=m?.[1]||'',txt=raw.slice(m?.[0].length||0);
-        const save=()=>{editor.value=(date?date+(m?.[2]||'')+'\n':'')+txt};
-        const modalities=['RTG','UZV','CT','MR'];
-        const tab=tabs(slot,modalities,txt.match(/^(RTG|UZV|CT|MR)\b/i)?.[1].toUpperCase(),v=>{
-          if(/^(RTG|UZV|CT|MR)\b/i.test(txt))txt=txt.replace(/^(RTG|UZV|CT|MR)\b/i,v);
-          else txt=v+' '+txt;
-          area.value=txt;save();
-        });
-        if((raw.match(/\d{1,2}\.\d{1,2}\.\d{4}/g)||[]).length>1){slot.replaceChildren();addText();return}
-        fld(slot,'Datum',date,v=>{date=v;save()}).dataset.rtgDate='1';
-        const area=fld(slot,'Nalaz za listu',txt,v=>{txt=v;save()},'textarea');area.rows=6;
-      }
       function render(){
         body.replaceChildren();slot.replaceChildren();extraFields.hidden=false;
         if(draft.finding)body.append(originalDetails);
@@ -34908,8 +34973,8 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
             }
             draft.fields.at(-3).el.focus();
           },'add'),E('p','hint','Sažetak za listu'));addText();
-        }else if(['ohbpTherapyBox','diagnosis','vitalSignsDays','radiologyDays'].includes(k)){
-          const main=k==='vitalSignsDays'?vitals:k==='radiologyDays'?radiology:lines;
+        }else if(['ohbpTherapyBox','diagnosis','vitalSignsDays'].includes(k)){
+          const main=k==='vitalSignsDays'?vitals:lines;
           tabs(body,['Polja','Tekst'], 'Polja',v=>{slot.replaceChildren();if(v==='Tekst')addText();else main()});
           main();
         }else if(k==='patientOriginBox'){
@@ -34957,7 +35022,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       input.min=String(minimumPt(block.key));input.value=String(block.size);editor.value=block.text;updateEditorFont();
       savedLabel.textContent=hospitalDayDraft?'Upišite broj dana. Svi dani u pregledu odmah se prilagođavaju. Primijeni sprema promjenu; Odustani vraća prethodni niz.':'Uređujete ovaj blok na listi. Nakon primjene odaberite Spremi na računalo za spremanje u datoteku pacijenta.';
       prepareSource(block);modern(block);if(!menu.open)menu.showModal();refreshScreenPreview();
-      menu.querySelector('.tbody input:not([type=checkbox]),.tbody textarea')?.focus({preventScroll:true});
+      menu.querySelector(draft?.readRtg?'.rtPrint':'.tbody input:not([type=checkbox]),.tbody textarea')?.focus({preventScroll:true});
       menu.scrollTop=0;
     }
     function hide(){
@@ -35007,6 +35072,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
         hospitalDayDraft=null;cacheKey='';wizard.manual.add('hospitalDayStart');
         hide();onFormChanged();els.labRaw.dispatchEvent(new Event('labReviewEdit'));return;
       }
+      if(draft.readRtg&&!draft.readRtg())return;
       if(draft.readTherapy&&!draft.readTherapy())return;
       commitSource(b,requested);
     };
