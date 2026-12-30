@@ -9951,7 +9951,7 @@ Primjer 3..."></textarea>
   // ============================================================
   // VERZIJA APLIKACIJE — jedini izvor istine
   // ============================================================
-  const APP_VERSION = '0.10.34';
+  const APP_VERSION = '0.10.35';
   const APP_BUILD_SHA = 'dec140eed285';
   const PARSER_VERSION = 'temperaturna-lista-parser-v2';
   const PARSER_PROVENANCE_SCHEMA = 'temperaturna-lista-parser-provenance-v1';
@@ -33159,19 +33159,290 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     // Old per-patient pixel settings are accepted on import, but no longer control print typography.
     withWizardFonts=callback=>callback();
     drawTextBox=nativeDraw;
+    // Manual coordinates use the unscaled sheet. Screen controls never enter print canvases.
+    const layoutPanel=wizardElement('details',{id:'layoutPanel',open:''});
+    layoutPanel.innerHTML=`
+      <summary>⊞　Raspored elemenata</summary>
+      <div id="layoutPick" role="status">Povucite tekst na listi</div>
+      <div class="historyPair"><button type="button" id="moveUndo">↶  Poništi</button><button type="button" id="moveRedo">↷  Ponovi</button></div>
+      <label>Poravnanje s mrežom<input type="checkbox" checked id="moveSnap" role="switch"></label>
+      <label>Prikaži sve okvire<input type="checkbox" id="moveAll" role="switch"></label>
+      <button type="button" id="moveReset">↺　Vrati položaj</button>
+      <button type="button" id="moveAuto">⊞　Automatski raspored</button>`;
+    const control=id=>layoutPanel.querySelector('#'+id);
+    const overlay=wizardElement('div',{id:'layoutOverlay','aria-hidden':'true'});
+    const moveStyle=document.createElement('style');
+    moveStyle.textContent=`
+    #wizardStep9 .wizard-preview-stage{position:relative}
+    #wizardStep9 #layoutPanel{flex:none;margin:12px 0 0;padding:12px 0;border-top:1px solid #d3e2ec;color:#092655;font:15px/1.35 Arial,sans-serif}
+    #wizardCard #wizardStep9 .review-information{flex:none;margin-top:3px;padding-top:12px}
+    #wizardCard #wizardStep9 .review-actions{padding-top:10px}
+    #wizardCard #wizardStep9 .review-save-state{min-height:36px;padding:8px 0}
+    #wizardCard #wizardStep9 .review-pager{margin:5px 0}
+    #wizardCard #wizardStep9 .review-pager button{height:36px}
+    #wizardCard #wizardStep9 #layoutPanel button{height:34px!important;min-height:34px!important}
+    #layoutPanel summary{font-weight:bold;font-size:17px;cursor:pointer}
+    #layoutPanel #layoutPick{background:#e5f2ff;color:#113e72;font-weight:600;padding:7px 9px;border-radius:6px;margin-top:10px}
+    #layoutPanel #layoutPick.bad{background:#ffe5e5;color:#961c1c}
+    #layoutPanel .historyPair{display:flex;gap:8px;margin-bottom:6px}
+    #wizardCard #wizardStep9 #layoutPanel button{display:block;min-width:0;width:100%;font-size:15px;min-height:34px;padding:5px 4px;margin:6px 0 0;border:1px solid #87b0ce;border-radius:7px;color:#0b325e;background:white;box-shadow:none}
+    #layoutPanel button:disabled{opacity:.5}
+    #layoutPanel label{display:flex;align-items:center;justify-content:space-between;font:15px Arial;min-height:32px;cursor:pointer;margin:0}
+    #layoutPanel input[type=checkbox]{appearance:none;cursor:pointer;background:#bacad9;border:none;width:36px;height:20px;min-height:20px;border-radius:12px;padding:3px;margin:0}
+    #layoutPanel input:checked{background:#0086a1}
+    #layoutPanel input:before{content:'';display:block;width:14px;height:14px;border-radius:50%;background:white}
+    #layoutPanel input:checked:before{transform:translateX(16px)}
+    #layoutOverlay{position:absolute;pointer-events:none;z-index:3;user-select:none;overflow:visible}
+    #layoutOverlay .moveBox{position:absolute;box-sizing:border-box;border:1px dashed #2479ed;border-radius:2px;color:#096bd5}
+    #layoutOverlay .moveBox.chosen{border:2px solid currentColor;background:#2087ff12}
+    #layoutOverlay .moveBox.blocked{color:#d22936;border-color:currentColor;background:#ee373721}
+    #layoutOverlay i{position:absolute;top:-3px;left:-16px;background:white;color:inherit;border:1px solid currentColor;width:14px;height:15px;border-radius:4px;line-height:13px;font:700 13px/13px Arial;text-align:center;pointer-events:auto;cursor:grab;touch-action:none}
+    #layoutOverlay .chosen i{top:-22px;left:2px;width:24px;height:21px;font:18px/20px Arial;color:#fff;background:#126ddd}
+    #layoutOverlay .resizeGrip{position:absolute;transform:translate(-50%,-50%);width:9px;height:9px;box-sizing:border-box;background:#fff;border:1.5px solid currentColor;pointer-events:auto;cursor:ew-resize;touch-action:none}
+    #layoutOverlay .guide{position:absolute;background:#009c69}
+    @media print{#layoutPanel,#layoutOverlay{display:none!important}}
+    `;
+    document.head.append(moveStyle);
+    const blockName=b=>({patientHeader:'Ime i godište',datedLab:'Laboratorij',absSide:'ABS',radiologyDays:/RTG.*plu/i.test(b.text)?'RTG pluća':'Radiologija',therapy:'Terapija',patientOriginBox:'Odakle je pacijent',ohbpTherapyBox:'Terapija u OHBP-u',vitalSignsDays:'Vitalni parametri',hospitalDays:'Dan ležanja',dates:'Datum',diagnosis:'Dijagnoze',allergiesBox:'Alergije'}[b.key]||labels[b.key]||'Podaci');
+    let placed={},chosen='',hover='',drag=null,undoStack=[],redoStack=[],skipClick=false;
+    const here=()=>documents[screenPreviewIndex];
+    const currentBlock=id=>id?here()?.result?.blocks.find(b=>b.id===id):null;
+    const dimensions=b=>({x:b.field.x,y:b.field.y,width:b.width});
+    function area(b){
+      const center=b.field.textAlign==='center';
+      const w=Math.min(b.width,Math.max(18,b.inkWidth));
+      return {x:b.field.x+(center?(b.width-w)/2:0),y:b.field.y,width:w,height:b.contentHeight};
+    }
+    function displayRect(b){
+      return placed[b.id]?.width && b.field.textAlign!=='center'?{...area(b),width:b.width}:area(b);
+    }
+    function movableWidth(b){return !['dates','hospitalDays','absSide'].includes(b.key);}
+    function manualBlock(base,pos){
+      if(!pos)return base;
+      const field={...base.field,x:pos.x,y:pos.y,width:pos.width||base.width};
+      let b={...base,field};
+      if(base.key==='radiologyDays'||base.key==='datedLab'||(pos.width&&movableWidth(base))){
+        b=measured({...base,base:field},base.size);
+        b.base=base.base;
+      }
+      b.rect={x:field.x-2,y:field.y-2,width:b.width+4,height:b.height+4};
+      return b;
+    }
+    function conflict(b,blocks){
+      const a=area(b);
+      if(a.x<MARGIN||a.y<MARGIN||a.x+Math.max(a.width,placed[b.id]?.width&&b.field.textAlign!=='center'?b.width:0)>1754-MARGIN||a.y+a.height>1241-MARGIN||b.inkWidth>b.width+.2)return 'Izvan područja ispisa';
+      const other=blocks.find(o=>o.id!==b.id&&rectsOverlap(a,area(o)));
+      return other?'Preklapanje · '+blockName(other):'';
+    }
+    function arranged(page){
+      const automatic=fit(page);
+      page.automatic=automatic.blocks;
+      page.autoIssues=automatic.issues;
+      return applyPlaced(page,automatic);
+    }
+    function applyPlaced(page,automatic){
+      const result={...automatic,issues:[...page.autoIssues]};
+      result.blocks=page.automatic.map(b=>manualBlock(b,placed[b.id]));
+      for(const b of result.blocks)if(placed[b.id]&&conflict(b,result.blocks)&&!result.issues.includes(b.id))result.issues.push(b.id);
+      return result;
+    }
+    function syncLayout(){
+      const b=currentBlock(chosen),pick=control('layoutPick');
+      pick.classList.toggle('bad',!!drag?.error);
+      pick.textContent=drag?.error || (b?'✥  Odabrano: '+blockName(b):'Povucite tekst na listi');
+      const checkDay=b&&['therapy','vitalSignsDays','dates','hospitalDays'].includes(b.key)&&here().scannedForm;
+      const base=checkDay&&here().automatic.find(o=>o.id===chosen);
+      if(base&&!drag?.error){
+        const column=x=>SCANNED_FORM.newX.findIndex(v=>v>x);
+        if(column(area(drag?.candidate||b).x)!==column(area(base).x)){
+          pick.textContent+=' · Provjeri stupac dana. Datum se ne mijenja.';
+        }
+      }
+      control('moveUndo').disabled=!undoStack.length;
+      control('moveRedo').disabled=!redoStack.length;
+      control('moveReset').disabled=!b||!placed[b.id];
+      control('moveAuto').disabled=!Object.keys(placed).length;
+    }
+    function saveMove(next,record=true){
+      if(record){undoStack.push(placed);if(undoStack.length>80)undoStack.shift();redoStack=[];}
+      placed=next;
+      for(const page of documents)page.result=applyPlaced(page,page.result);
+      updatePatientSyncStateForCurrentForm();
+      schedulePatientDraftSave();
+      const canvas=previewStage.querySelector('canvas');
+      if(canvas){paint(canvas,here(),false,true);drawSelection();outline();announce();}
+      else refreshScreenPreview();
+    }
+    function travel(from,to){
+      if(!from.length||drag)return;
+      to.push(placed);saveMove(from.pop(),false);
+    }
+    control('moveUndo').onclick=()=>travel(undoStack,redoStack);
+    control('moveRedo').onclick=()=>travel(redoStack,undoStack);
+    control('moveAuto').onclick=()=>saveMove({});
+    control('moveReset').onclick=()=>{const next={...placed};delete next[chosen];saveMove(next);};
+    control('moveAll').onchange=()=>outline();
+    function outline(){
+      const c=previewStage.querySelector('canvas'),page=here();
+      if(!c||!page?.result||!c.clientWidth)return;
+      if(overlay.parentNode!==previewStage)previewStage.append(overlay);
+      const rc=c.getBoundingClientRect(),rs=previewStage.getBoundingClientRect();
+      Object.assign(overlay.style,{left:(rc.left-rs.left+previewStage.scrollLeft)+'px',top:(rc.top-rs.top+previewStage.scrollTop)+'px',width:rc.width+'px',height:rc.height+'px'});
+      overlay.replaceChildren();
+      const X=x=>100*x/1754+'%',Y=y=>100*y/1241+'%';
+      for(const original of page.result.blocks){
+        const id=original.id,active=chosen===id;
+        if(!active&&id!==hover&&!control('moveAll').checked)continue;
+        const b=active&&drag?.candidate||original;
+        const r=displayRect(b);
+        const box=wizardElement('div',{class:'moveBox'+(active?' chosen':'')+(active&&drag?.error?' blocked':''),'data-block':id});
+        Object.assign(box.style,{left:X(r.x),top:Y(r.y),width:X(drag?.edge&&active?b.width:r.width),height:Y(r.height),zIndex:active?'3':'1'});
+        const grip=wizardElement('i',{'data-handle':'move',title:'Pomakni · '+blockName(b)},active?'✥':'⠿');
+        box.append(grip);
+        if(active&&movableWidth(b))for(const side of ['left','right'])for(const top of [0,50,100]){
+          const dot=wizardElement('span',{class:'resizeGrip','data-handle':side,title:'Promijeni širinu'});
+          dot.style.left=side==='left'?'0':'100%';dot.style.top=top+'%';box.append(dot);
+        }
+        overlay.append(box);
+      }
+      for(const [axis,value] of Object.entries(drag?.guides||{})){
+        const line=wizardElement('div',{class:'guide'});
+        Object.assign(line.style,axis==='x'?{left:X(value),top:0,width:'1px',height:'100%'}:{top:Y(value),left:0,height:'1px',width:'100%'});
+        overlay.append(line);
+      }
+      syncLayout();
+    }
+    const observer=new ResizeObserver(()=>outline());
+    function point(e){
+      const r=previewStage.querySelector('canvas').getBoundingClientRect();
+      return {x:(e.clientX-r.left)*1754/r.width,y:(e.clientY-r.top)*1241/r.height};
+    }
+    function hit(e){
+      const handle=e.target.closest('[data-block]');
+      if(handle)return currentBlock(handle.dataset.block);
+      if(!e.target.closest('canvas'))return;
+      const p=point(e);
+      return here()?.result.blocks.find(b=>{const r=displayRect(b);return p.x>=r.x-2&&p.x<=r.x+r.width+2&&p.y>=r.y-2&&p.y<=r.y+r.height+2;});
+    }
+    function snapped(v,axis){
+      const list=here().result.blocks.filter(b=>b.id!==chosen).map(b=>area(b)[axis]);
+      const near=list.sort((a,b)=>Math.abs(a-v)-Math.abs(b-v))[0];
+      if(Math.abs(near-v)<7){drag.guides[axis]=near;return near;}
+      const start=axis==='x'?SCANNED_FORM.newX[2]:SCANNED_FORM.newY[5];
+      const step=axis==='x'?(SCANNED_FORM.right-start)/56:(SCANNED_FORM.clinicalBottom-start)/30;
+      const grid=start+Math.round((v-start)/step)*step;
+      return Math.abs(grid-v)<4?grid:v;
+    }
+    function candidate(pos){
+      const page=here(),base=page.automatic.find(b=>b.id===chosen);
+      const b=manualBlock(base,pos);
+      const error=pos.width && pos.x+pos.width>1754-MARGIN?'Izvan područja ispisa':conflict(b,page.result.blocks);
+      return {candidate:b,pos,error};
+    }
+    function moving(e){
+      if(!drag||drag.pointer!==e.pointerId)return;
+      const p=point(e),dx=p.x-drag.start.x,dy=p.y-drag.start.y;
+      if(!drag.moved && Math.hypot(e.clientX-drag.cx,e.clientY-drag.cy)<4)return;
+      drag.moved=true;
+      const pos={...drag.pos0};
+      drag.guides={};
+      if(drag.edge){
+        const width=Math.max(50,Math.min(1700,drag.w+(drag.edge==='left'?-dx:dx)));
+        pos.width=width;
+        if(drag.edge==='left')pos.x+=drag.w-width;
+      }else{
+        pos.x+=dx;pos.y+=dy;
+        if(control('moveSnap').checked&&!e.altKey){
+          if(Math.abs(dx)>3)pos.x=snapped(pos.x,'x');
+          if(Math.abs(dy)>3)pos.y=snapped(pos.y,'y');
+        }
+      }
+      Object.assign(drag,candidate(pos));
+      const page=here();
+      paint(previewStage.querySelector('canvas'),{...page,result:{blocks:page.result.blocks.map(b=>b.id===chosen?drag.candidate:b)}},false,true);
+      outline();
+    }
+    function startPos(b){return placed[b.id]||{x:b.field.x,y:b.field.y};}
+    previewStage.addEventListener('pointerdown',e=>{
+      if(e.button!==0||drag||menu.open)return;
+      skipClick=false;
+      const b=hit(e);
+      if(!b){chosen=hover='';outline();return;}
+      if(e.pointerType==='touch'&&!e.target.dataset.handle)return;
+      chosen=b.id;
+      const handle=e.target.dataset.handle;
+      previewStage.tabIndex=-1;
+      previewStage.focus({preventScroll:true});
+      drag={pointer:e.pointerId,start:point(e),cx:e.clientX,cy:e.clientY,edge:handle&&handle!=='move'?handle:null,handle,pos0:startPos(b),w:displayRect(b).width};
+      previewStage.setPointerCapture(e.pointerId);
+      outline();
+    });
+    previewStage.addEventListener('pointermove',e=>{
+      if(drag){moving(e);return;}
+      const id=hit(e)?.id||'';
+      if(id!==hover){hover=id;outline();}
+    });
+    previewStage.addEventListener('pointerleave',()=>{if(!drag){hover='';outline();}});
+    window.addEventListener('blur',()=>endMove(true));
+    function endMove(cancelled){
+      if(!drag)return;
+      const last=drag,b=currentBlock(chosen);drag=null;skipClick=true;
+      if(previewStage.hasPointerCapture(last.pointer))previewStage.releasePointerCapture(last.pointer);
+      if(!b)return;
+      if(!cancelled&&last.moved&&!last.error){saveMove({...placed,[chosen]:last.pos});return;}
+      paint(previewStage.querySelector('canvas'),here(),false,true);drawSelection();outline();
+      if(last.error&&!cancelled)control('layoutPick').textContent=last.error+' · pomak otkazan';
+      if(!cancelled&&!last.moved&&!last.handle){
+        if(b.entries&&last.start.y<b.field.y+b.coursesHeight)openCourses();else show(b);
+      }
+    }
+    previewStage.addEventListener('pointerup',e=>{if(drag?.pointer===e.pointerId)endMove(false);});
+    previewStage.addEventListener('pointercancel',()=>endMove(true));
+    previewStage.addEventListener('lostpointercapture',()=>endMove(true));
+    previewStage.addEventListener('click',e=>{if(skipClick){skipClick=false;e.stopImmediatePropagation();}},true);
+    window.addEventListener('keydown',e=>{
+      if(wizard.step!==7||menu.open||document.querySelector('dialog[open]')||e.target.matches('input:not([type=checkbox]),textarea,select,[contenteditable=true]'))return;
+      if(e.key==='Escape'){if(drag)endMove(true);else{chosen=hover='';outline();}return;}
+      if(drag)return;
+      if(!chosen&&!undoStack.length&&!redoStack.length)return;
+      if((e.ctrlKey||e.metaKey)&&['z','y'].includes(e.key.toLowerCase())){
+        e.preventDefault();control(e.shiftKey||e.key.toLowerCase()==='y'?'moveRedo':'moveUndo').click();return;
+      }
+      const b=currentBlock(chosen),dir={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
+      if(!b||!dir)return;
+      e.preventDefault();const step=e.shiftKey?10:1,pos={...startPos(b)};
+      pos.x+=step*dir[0];pos.y+=step*dir[1];
+      const check=candidate(pos);
+      if(!check.error)saveMove({...placed,[chosen]:pos});
+      else control('layoutPick').textContent=check.error;
+    },true);
+    function mountOverlay(canvas){
+      observer.disconnect();observer.observe(canvas);observer.observe(previewStage);
+      if(!currentBlock(chosen)){chosen='';drag=null;}
+      hover='';outline();
+    }
     const oldGet=getFormData;
-    getFormData=function(){const data=oldGet();data.antimicrobialCourses=antimicrobialCourses.map(c=>({...c}));data.sectionFonts={};data.printBlockEdits=JSON.parse(JSON.stringify(blockEdits));return data;};
+    getFormData=function(){const data=oldGet();if(Object.keys(placed).length)data.sheetPositions=structuredClone(placed);data.antimicrobialCourses=antimicrobialCourses.map(c=>({...c}));data.sectionFonts={};data.printBlockEdits=JSON.parse(JSON.stringify(blockEdits));return data;};
     const oldSet=setFormData;
     setFormData=function(data={}){
       antimicrobialCourses=(data.antimicrobialCourses||[]).map(c=>({...c}));
       updateCourseButton();if(courseDialog.open)courseDialog.close();
+      placed=structuredClone(data.sheetPositions||{});undoStack=[];redoStack=[];drag=null;chosen=hover='';
       blockEdits=JSON.parse(JSON.stringify(data.printBlockEdits||{}));cacheKey='';
       try { return oldSet(data); } finally { therapyHistory.reset(); }};
     const oldValidate=validatePatientDataObject;
     validatePatientDataObject=function(candidate){
       if(!isPlainJsonObject(candidate))return oldValidate(candidate);
-      const base={...candidate};delete base.printBlockEdits;delete base.antimicrobialCourses;
+      const base={...candidate};delete base.printBlockEdits;delete base.antimicrobialCourses;delete base.sheetPositions;
       const result=oldValidate(base), edits=candidate.printBlockEdits||{};
+      if(candidate.sheetPositions!==undefined){
+        const map=candidate.sheetPositions;
+        if(!isPlainJsonObject(map)||Object.keys(map).length>1000||Object.entries(map).some(([id,v])=>
+          !/^(?:supp)?[0-9]+:[a-zA-Z0-9:]{1,120}$/.test(id)||!isPlainJsonObject(v)||Object.keys(v).some(k=>!['x','y','width'].includes(k))||
+          !Number.isFinite(v.x)||!Number.isFinite(v.y)||v.x<0||v.x>1754||v.y<0||v.y>1241||
+          (v.width!==undefined&&(!Number.isFinite(v.width)||v.width<50||v.width>1700))))result.errors.push('Neispravan položaj na listi.');
+        else result.data.sheetPositions=structuredClone(map);
+      }
       const courses=candidate.antimicrobialCourses===undefined?[]:candidate.antimicrobialCourses;
       result.data.antimicrobialCourses=[];
       if(!Array.isArray(courses)||courses.length>100)result.errors.push('Neispravan popis antimikrobnih lijekova.');
@@ -33194,6 +33465,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       result.ok=!result.errors.length;return result;
     };
     wizardFonts={};
+    previewControls.append(layoutPanel);
     const notice=wizardElement('div',{id:'printBlockNotice',role:'status','aria-live':'polite'});
     previewControls.after(notice);
     const menu=wizardElement('dialog',{id:'printBlockMenu','aria-label':'Uređivanje tekstualnog bloka',hidden:''});
@@ -33901,7 +34173,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
 
     function ensure() {
       const data=getFormData();
-      const signature=JSON.stringify([data,state.calibration,state.previewListCount,state.previewTherapyCarryByPair,Object.values(state.images).map(img=>[img?.complete,img?.naturalWidth])]);
+      const signature=JSON.stringify([{...data,sheetPositions:undefined},state.calibration,state.previewListCount,state.previewTherapyCarryByPair,Object.values(state.images).map(img=>[img?.complete,img?.naturalWidth])]);
       if(signature!==cacheKey){
         const model=deriveDocumentModel(data);
         const courses=(data.antimicrobialCourses||[]).map(c=>({...c,...courseDay(c,data.admissionDate)}));
@@ -33955,17 +34227,17 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
           if(edit?.source===b.text){if(b.key!=='hospitalDays')b.text=edit.text;}
           else if(edit)delete blockEdits[b.id];
         }
-        documents.forEach(page=>page.result=fit(page));cacheKey=signature;selected=null;noticeText='';if(menu.open)menu.close();menu.hidden=true;
+        documents.forEach(page=>page.result=arranged(page));cacheKey=signature;selected=null;noticeText='';if(menu.open)menu.close();menu.hidden=true;
       }
       return documents;
     }
-    function errors(){ensure();if(courseIssue)return [courseIssue];if(labIssues.length)return labIssues;return documents.flatMap(page=>page.result.issues.map(id=>`${labels[page.source.find(b=>b.id===id).key]||'Podaci'} (${page.number}. str.)`));}
+    function errors(){ensure();if(courseIssue)return [courseIssue];if(labIssues.length)return labIssues;return documents.flatMap(page=>page.result.issues.map(id=>`${labels[page.result.blocks.find(b=>b.id===id)?.key]||'Podaci'} (${page.number}. str.)`));}
     function announce(message='') {
       const problems=errors();
       const reduced=documents.flatMap(p=>p.result.blocks.filter(b=>
         b.size<(blockEdits[b.id]?.size||preferences[b.key]||b.defaultSize))
         .map(b=>(labels[b.key]||'Podaci')+' ('+p.number+'. str.) '+String(b.size).replace('.',',')+' pt'));
-      const moved=[...new Set(documents.flatMap(p=>p.result.blocks.filter(b=>b.field.x!==b.base.x || b.field.y!==b.base.y).map(b=>labels[b.key]||'Podaci')))];
+      const moved=[...new Set(documents.flatMap(p=>p.result.blocks.filter(b=>!placed[b.id]&&(b.field.x!==b.base.x || b.field.y!==b.base.y)).map(b=>labels[b.key]||'Podaci')))];
       notice.dataset.error=String(!!problems.length);
       // Report only aggregate layout status to the local import verifier.
       const labs=documents.flatMap(p=>p.result.blocks.filter(b=>b.key==='datedLab' &&
@@ -34026,7 +34298,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       previousSheet.disabled=screenPreviewIndex===0;nextSheet.disabled=screenPreviewIndex===documents.length-1;
       const zoom=Number(document.getElementById('wizardPreviewZoom').value);previewStage.classList.toggle('is-zoomed',zoom>0);
       canvas.style.setProperty('--review-width',(1123*zoom/100)+'px');
-      drawSelection();announce(noticeText);if(!menu.hidden)position();
+      drawSelection();mountOverlay(canvas);announce(noticeText);if(!menu.hidden)position();
       const summary=document.getElementById('wizardReadableSummary');
       if(summary){
         summary.querySelector('[data-edited-blocks]')?.remove();
@@ -34364,7 +34636,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       const current=normalizeHospitalDayStart(els.hospitalDayStart.value);
       for(const page of documents){
         for(const source of page.source)if(source.key==='hospitalDays')source.text=String(Number(source.originalText)-current+start);
-        page.result=fit(page);
+        page.result=arranged(page);
       }
       paint(els.canvas1,documents[0],false,true);paint(els.canvas2,documents[1],false,true);
       refreshScreenPreview();feedback.textContent='Svi dani su preračunati. Odaberite Primijeni za spremanje.';
@@ -34461,6 +34733,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     previewStep.classList.add('review-layout');
     previewControls.classList.add('review-sidebar');
     previewControls.setAttribute('aria-label','Prikaz i ispis');
+    const layoutTools=document.getElementById('layoutPanel');
     previewControls.replaceChildren();
     const display=wizardElement('section',{class:'review-display','aria-labelledby':'reviewDisplayTitle'});
     display.append(wizardElement('h2',{id:'reviewDisplayTitle'},'Prikaz'));
@@ -34482,7 +34755,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
     const status=wizardElement('p',{class:'review-save-state',role:'status','aria-live':'polite'});
     const statusLabel=wizardElement('span');status.append(icon('status'),statusLabel);
     actions.append(status,saveStatus,printActions);
-    previewControls.append(display,info,actions);
+    previewControls.append(display,layoutTools,info,actions);
     caption(print,'print','Ispiši listu');
     previewStep.append(previewStage,previewControls);
 
