@@ -10031,7 +10031,7 @@ Primjer 3..."></textarea>
   });
 
   // Sync into <title> and footer-note immediately at startup
-  document.title = `Temperaturna lista – offline ${APP_VERSION}`;
+  document.title = `Temperaturna lista – offline ${APP_VERSION} · TL-1230`;
   const _vNote = document.getElementById('appVersionNote');
   if (_vNote) _vNote.textContent = `Verzija: ${APP_VERSION} · build ${APP_BUILD_SHA}. ${_vNote.textContent}`;
 
@@ -33246,7 +33246,7 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
       function append(text,day){
         const badge=day?badgeMetrics(day):null;
         const x=badge?.indent||0;
-        const limit=Math.max(8,(badge?Math.min(field.width,block.options.admissionWidth):field.width)-6);
+        const limit=Math.max(8,field.width-6);
         const firstLimit=Math.max(8,limit-x);
         let lines=wrapTextPreserveBreaks(measure,text,firstLimit);
         if(badge && lines.length>1){
@@ -33465,8 +33465,11 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
           const metric=measure.measureText(line.replace(/\s+/g,' ').trim());
           return Math.max(metric.width,metric.actualBoundingBoxLeft+metric.actualBoundingBoxRight);
         })))+8;
+        // Reserve room for the day circle and complete antimicrobial regimen, even without chronic therapy.
+        const courseWidth=Math.max(0,...(b.options.courses||[]).map(c=>
+          badgeMetrics(c.day).indent+Math.ceil(measure.measureText(c.text).width)+10));
         const available=blockBounds(page,b).right-b.base.x;
-        const width=Math.max(1,Math.min(available,Math.max(b.base.width,naturalWidth)));
+        const width=Math.max(1,Math.min(available,Math.max(b.base.width,naturalWidth,courseWidth)));
         const result=measured({...b,base:{...b.base,width}},size);
         return {...result,base:b.base};
       });
@@ -33882,7 +33885,6 @@ Unesite datum prijema ili odustanite od ispisa. Želite li ipak nastaviti ispis?
                   page.source.push(therapy);
                 }
                 therapy.options.courses=courses;
-                therapy.options.admissionWidth=therapy.base.width;
               }
               page.source.forEach(b=>b.id=page.number+':'+b.id);
               documents.push(page);
